@@ -86,6 +86,7 @@ public sealed class OutputEncoder : IAsyncDisposable
         var ci = CultureInfo.InvariantCulture;
         var gop = Math.Max(1, (int)Math.Round(f.Rate.FramesPerSecond * h.SegmentSeconds));
         var renditions = Renditions();
+        var startNumber = DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString(ci);
 
         var args = new List<string>
         {
@@ -123,8 +124,11 @@ public sealed class OutputEncoder : IAsyncDisposable
                 "-f", "hls",
                 "-hls_time", h.SegmentSeconds.ToString(ci),
                 "-hls_list_size", h.ListSize.ToString(ci),
-                // Numéros de segment basés sur l'heure : un redémarrage de l'encodeur ne casse pas les lecteurs.
-                "-hls_start_number_source", "epoch",
+                // Numéros de segment basés sur l'heure (un redémarrage de l'encodeur ne casse pas les lecteurs),
+                // calculés une seule fois : les mêmes dans toutes les qualités.
+                "-start_number", startNumber,
+                // Les segments sortis de la liste restent encore 40 s : un lecteur en retard les trouve toujours.
+                "-hls_delete_threshold", "10",
                 "-hls_flags", "delete_segments+independent_segments+program_date_time+append_list+discont_start",
                 "-hls_segment_filename", Path.Combine(dir, "seg_%010d.ts"),
                 Path.Combine(dir, "index.m3u8"),

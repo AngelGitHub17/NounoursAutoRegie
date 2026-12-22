@@ -236,6 +236,10 @@ if ($token !== '') {
 if (!channel_is_unlocked($channel, $level, $isAdmin)) nar_fail(403, 'abonnement requis pour cette chaîne');
 if (!empty($channel['is_adult']) && !$is18 && !$isAdmin) nar_fail(403, 'contenu réservé aux adultes');
 
+// Droits vérifiés : on libère la session. Sinon PHP fait attendre chaque demande du visiteur
+// (playlist, segment suivant…) jusqu'à la fin de la précédente, et la vidéo coupe.
+if (session_status() === PHP_SESSION_ACTIVE) session_write_close();
+
 $key = '?cle=' . rawurlencode(NAR_KEY);
 
 // Cache partagé entre spectateurs (hors du dossier web : les segments n'y sont pas accessibles

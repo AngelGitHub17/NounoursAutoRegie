@@ -43,7 +43,7 @@ public sealed class EngineConfigBuilder(IDbContextFactory<NarDbContext> dbFactor
             },
             Hls = new HlsConfig
             {
-                Directory = Path.Combine(dir, "hls"), SegmentSeconds = channel.SegmentSeconds, ListSize = 15,
+                Directory = Path.Combine(dir, "hls"), SegmentSeconds = channel.SegmentSeconds, ListSize = 24,
                 Renditions = Renditions(channel),
             },
             StatusPort = EnginePort(channel),
@@ -54,6 +54,14 @@ public sealed class EngineConfigBuilder(IDbContextFactory<NarDbContext> dbFactor
             Filler = channel.FillerAsset is { Status: AssetStatus.Pret } filler ? smb.Playable(filler) : null,
             AsRunDirectory = Path.Combine(dir, "asrun"),
             Overlays = Overlays(channel, dir),
+            Live = new LiveConfig
+            {
+                Enabled = channel.LiveMode != LiveMode.Arret && channel.LiveKey is { Length: >= 10 },
+                Port = LivePort(channel),
+                Passphrase = channel.LiveKey ?? "",
+                OnAir = channel.LiveMode == LiveMode.Auto || (channel.LiveMode == LiveMode.Manuel && channel.LiveTake),
+                Badge = channel.LiveBadge,
+            },
             Playlist = new PlaylistConfig
             {
                 Loop = channel.Loop,
@@ -113,6 +121,8 @@ public sealed class EngineConfigBuilder(IDbContextFactory<NarDbContext> dbFactor
             RatingAlways = channel.OverlayRatingAlways,
         };
     }
+
+    public int LivePort(Channel channel) => options.Value.LiveBasePort + channel.Id;
 
     public int EnginePort(Channel channel) => channel.EnginePort > 0 ? channel.EnginePort : options.Value.EngineBasePort + channel.Id;
 

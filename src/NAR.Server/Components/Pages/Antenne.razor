@@ -33,7 +33,7 @@ else
         {
             var engine = Supervisor.Get(c.Id);
             var status = c.Enabled ? Monitor.Get(c.Id) : null;
-            var (label, css) = Fmt.Antenna(status?.State, engine);
+            var (label, css) = status?.LiveOnAir == true ? ("● En direct", "bad") : Fmt.Antenna(status?.State, engine);
             <div class="screen" @key="c.Id">
                 @if (c.Enabled)
                 {
@@ -72,6 +72,10 @@ else
                             }
                         </dd>
                     </dl>
+                    @if (status is { LiveSignal: true, LiveOnAir: false })
+                    {
+                        <div class="small" style="color:var(--warn)">Un direct est prêt à passer à l'antenne. <a href="/direct">Ouvrir Direct</a></div>
+                    }
                     @if (status?.LastIncident is { } incident)
                     {
                         <div class="small" style="color:var(--warn)">Dernier incident : @incident</div>

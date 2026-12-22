@@ -14,6 +14,7 @@ namespace NAR.Engine.Overlay;
 /// <param name="RemainingSeconds">Temps restant avant la fin (ou la coupure) de l'élément.</param>
 /// <param name="NextTitle">Titre du prochain programme.</param>
 /// <param name="NextStart">Heure de début prévue du prochain programme.</param>
+/// <param name="Live">Prise d'antenne en direct : étiquette « EN DIRECT ».</param>
 public readonly record struct OverlayContext(
     DateTimeOffset WallTime,
     bool OnAir,
@@ -23,7 +24,8 @@ public readonly record struct OverlayContext(
     double ElapsedSeconds,
     double RemainingSeconds,
     string? NextTitle,
-    DateTimeOffset? NextStart);
+    DateTimeOffset? NextStart,
+    bool Live = false);
 
 /// <summary>
 /// Habillage incrusté sur l'antenne. Les éléments (logo, horloge, bandeau « À suivre »,
@@ -49,6 +51,7 @@ public sealed class OverlayCompositor : IDisposable
     private Sprite? _logo;
     private string? _clockText;
     private Sprite? _clock;
+    private Sprite? _live;
     private string? _upNextKey;
     private Sprite? _upNext;
     private readonly Dictionary<int, Sprite> _ratings = new();
@@ -86,7 +89,7 @@ public sealed class OverlayCompositor : IDisposable
     }
 
     /// <summary>Faut-il habiller cette image ? (sinon l'image source part telle quelle, sans copie.)</summary>
-    public bool IsActive(in OverlayContext ctx) => ctx.OnAir && _config.Any;
+    public bool IsActive(in OverlayContext ctx) => ctx.OnAir && (_config.Any || ctx.Live);
 
     /// <summary>Mélange l'habillage dans l'image YUV 4:2:0 <paramref name="frame"/>.</summary>
     public void Apply(byte[] frame, in OverlayContext ctx)
@@ -114,6 +117,7 @@ public sealed class OverlayCompositor : IDisposable
             }
             stack.Add((_clock, show * 0.92));
         }
+        if (ctx.Live) stack.Add((_live ??= RenderClock("EN DIRECT", Rouge), show));
         if (Bottom) stack.Reverse();
         var gap = (int)(H * 0.006);
         var total = stack.Sum(s => s.Sprite.Height) + Math.Max(0, stack.Count - 1) * gap;
@@ -229,7 +233,7 @@ public sealed class OverlayCompositor : IDisposable
         return result;
     }
 
-    private Sprite RenderClock(string text)
+    private Sprite RenderClock(string text, SKColor? background = null)
     {
         var height = H * 0.042f;
         using var paint = TextPaint(LabelFace.Value, height * 0.78f, Blanc);
@@ -237,7 +241,7 @@ public sealed class OverlayCompositor : IDisposable
         var width = paint.MeasureText(text) + pad * 2;
         using var surface = Surface((int)Math.Ceiling(width), (int)Math.Ceiling(height));
         var canvas = surface.Canvas;
-        using var box = new SKPaint { Color = Noir, IsAntialias = true };
+        using var box = new SKPaint { Color = background ?? Noir, IsAntialias = true };
         canvas.DrawRect(0, 0, width, height, box);
         using var bar = new SKPaint { Color = Rouge };
         canvas.DrawRect(0, height - height * 0.1f, width, height * 0.1f, bar);

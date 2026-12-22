@@ -8,6 +8,8 @@ services:
     restart: unless-stopped
     ports:
       - "8090:8090"
+      - "8091:8091"                   # flux pour l'extérieur (avec clé)
+      - "9001-9010:9001-9010/udp"     # directs OBS (SRT), port = 9000 + numéro interne de la chaîne
     volumes:
       - ./data:/data              # base, vignettes, HLS, journaux de diffusion
       - /srv/media:/media:ro      # médiathèque (lecture seule) : ajoutez /media dans la régie

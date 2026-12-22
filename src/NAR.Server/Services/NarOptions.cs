@@ -24,6 +24,9 @@ public sealed class NarOptions
     /// <summary>Premier port local attribué aux moteurs (port = base + id de la chaîne).</summary>
     public int EngineBasePort { get; set; } = 8100;
 
+    /// <summary>Premier port UDP d'entrée des directs (port = base + id de la chaîne).</summary>
+    public int LiveBasePort { get; set; } = 9000;
+
     /// <summary>Crée une chaîne de démonstration au premier démarrage si des médias de test existent.</summary>
     public bool SeedTestChannel { get; set; } = true;
 

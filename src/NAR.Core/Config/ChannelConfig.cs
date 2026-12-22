@@ -34,6 +34,9 @@ public sealed class ChannelConfig
 
     /// <summary>Habillage incrusté sur l'antenne (logo, horloge, « À suivre », signalétique). Rechargé à chaud.</summary>
     public OverlayConfig Overlays { get; set; } = new();
+
+    /// <summary>Prise d'antenne en direct (OBS…). Réglages appliqués à chaud.</summary>
+    public LiveConfig Live { get; set; } = new();
     public PlaylistConfig Playlist { get; set; } = new();
 
     /// <summary>Dossier du fichier de configuration : les chemins relatifs partent de là.</summary>
@@ -127,6 +130,28 @@ public sealed class MediaInfo
     public double DurationSeconds { get; set; }
     public bool HasVideo { get; set; } = true;
     public bool HasAudio { get; set; } = true;
+}
+
+public sealed class LiveConfig
+{
+    public bool Enabled { get; set; }
+
+    /// <summary>Port UDP d'écoute SRT.</summary>
+    public int Port { get; set; } = 9000;
+
+    /// <summary>Phrase secrète SRT (10 à 79 caractères) : chiffre le flux et refuse les inconnus.</summary>
+    public string Passphrase { get; set; } = "";
+
+    public int LatencyMs { get; set; } = 500;
+
+    /// <summary>L'antenne revient au direct dès qu'un signal est là (mode automatique, ou bouton pressé).</summary>
+    public bool OnAir { get; set; }
+
+    /// <summary>Étiquette « EN DIRECT » à l'écran.</summary>
+    public bool Badge { get; set; } = true;
+
+    /// <summary>Signal perdu depuis ce nombre de secondes : retour au programme.</summary>
+    public double LostSeconds { get; set; } = 4;
 }
 
 public sealed class OverlayConfig

@@ -76,6 +76,14 @@ public class Channel
     /// <summary>Playlist à donner aux lecteurs : master.m3u8 (toutes les qualités) ou index.m3u8.</summary>
     public string PlaylistName => QualiteAdaptative > 0 ? "master.m3u8" : "index.m3u8";
 
+    // Prise d'antenne en direct (OBS → SRT).
+    public LiveMode LiveMode { get; set; }
+    /// <summary>Mode manuel : l'antenne est donnée au direct.</summary>
+    public bool LiveTake { get; set; }
+    /// <summary>Phrase secrète SRT : à garder pour soi, elle permet de passer à l'antenne.</summary>
+    [MaxLength(79)] public string? LiveKey { get; set; }
+    public bool LiveBadge { get; set; } = true;
+
     // Grille de la semaine.
     /// <summary>La régie remplit elle-même le conducteur d'après la grille.</summary>
     public bool GrilleActive { get; set; }
@@ -370,6 +378,15 @@ public class SeriesProgress
     [MaxLength(300)] public string SeriesName { get; set; } = "";
     public int? LastAssetId { get; set; }
     public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
+}
+
+public enum LiveMode
+{
+    Arret,
+    /// <summary>Dès qu'OBS envoie, l'antenne passe au direct ; elle revient au programme à la fin.</summary>
+    Auto,
+    /// <summary>Le signal est reçu en attente ; un régisseur donne et reprend l'antenne.</summary>
+    Manuel,
 }
 
 /// <summary>Case de la grille de la semaine : tel programme type, tels jours, à telle heure.</summary>

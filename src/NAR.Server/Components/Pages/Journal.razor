@@ -130,7 +130,7 @@ else
         }
         _errors = rows.Count(r => r.Evt == "error");
         _fallbacks = rows.Count(r => r.Evt == "fallback");
-        if (_onlyAir) rows = rows.Where(r => r.Evt is "start" or "cut" or "error" or "fallback" or "shutdown").ToList();
+        if (_onlyAir) rows = rows.Where(r => r.Evt is "start" or "cut" or "error" or "fallback" or "shutdown" or "live" or "liveend").ToList();
         _rows = rows.OrderByDescending(r => r.Time).Take(2000).ToList();
     }
 
@@ -141,6 +141,9 @@ else
         "cut" => ("Coupé", "warn"),
         "error" => ("Incident", "bad"),
         "fallback" => ("Secours", "warn"),
+        "live" => ("● Direct", "bad"),
+        "liveend" => ("Fin du direct", "info"),
+        "retry" => ("Nouvel essai", "warn"),
         "reload" => ("Conducteur modifié", "info"),
         "stop" => ("Arrêt", "off"),
         "shutdown" => ("Moteur arrêté", "off"),

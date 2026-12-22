@@ -51,6 +51,22 @@ public static class Endpoints
     /// </summary>
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<int, (long Version, long At, string ETag, string Json)> ConfigCache = new();
 
+    /// <summary>
+    /// Demande aux lecteurs (site, téléphones, IPTV) de démarrer 6 segments derrière le direct : ils ont
+    /// ainsi ~24 s d'avance en réserve, même quand on ne maîtrise pas leurs réglages.
+    /// </summary>
+    internal static string WithStart(string playlist)
+    {
+        const string tag = "#EXT-X-TARGETDURATION:";
+        var at = playlist.IndexOf(tag, StringComparison.Ordinal);
+        if (at < 0 || playlist.Contains("#EXT-X-START")) return playlist; // liste des qualités
+        var end = playlist.IndexOf('\n', at);
+        if (end < 0 || !int.TryParse(playlist.AsSpan(at + tag.Length, end - at - tag.Length).Trim(), out var target)) return playlist;
+        var segments = playlist.Split("#EXTINF").Length - 1;
+        var offset = Math.Min(6, segments) * target;
+        return offset <= 0 ? playlist : playlist.Insert(end + 1, $"#EXT-X-START:TIME-OFFSET=-{offset}\n");
+    }
+
     public static void MapLive(this WebApplication app)
     {
         app.MapGet("/live/chaines.m3u", async (HttpContext http, IDbContextFactory<NarDbContext> dbFactory) =>
@@ -96,10 +112,15 @@ public static class Endpoints
                                             ?? (path.EndsWith(".m3u8") ? "application/vnd.apple.mpegurl" : "video/mp2t");
                 http.Response.Headers.CacheControl = path.EndsWith(".m3u8") ? "no-cache" : "max-age=60";
                 var key = http.Request.Query["cle"].ToString();
-                if (path.EndsWith(".m3u8") && key.Length > 0)
+                if (path.EndsWith(".m3u8"))
                 {
+                    var text = WithStart(await response.Content.ReadAsStringAsync(http.RequestAborted));
+                    if (key.Length == 0)
+                    {
+                        await http.Response.WriteAsync(text, http.RequestAborted);
+                        return Results.Empty;
+                    }
                     // Les segments héritent de la clé (un lecteur ne recopie pas la requête de la playlist).
-                    var text = await response.Content.ReadAsStringAsync(http.RequestAborted);
                     var suffix = "?cle=" + Uri.EscapeDataString(key);
                     var lines = text.Split('\n').Select(l => l.Length > 0 && l[0] != '#' && !l.Contains('?') ? l.TrimEnd('\r') + suffix : l);
                     await http.Response.WriteAsync(string.Join('\n', lines), http.RequestAborted);

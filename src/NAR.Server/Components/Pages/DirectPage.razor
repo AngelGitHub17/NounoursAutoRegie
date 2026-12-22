@@ -1,0 +1,137 @@
+@page "/direct"
+@rendermode InteractiveServer
+@implements IDisposable
+@inject IDbContextFactory<NarDbContext> DbFactory
+@inject EngineMonitor Monitor
+@inject EngineSupervisor Supervisor
+@inject EngineConfigBuilder Builder
+@inject NavigationManager Nav
+
+<PageTitle>Direct — NounoursAutoRegie</PageTitle>
+
+<h1>Direct</h1>
+<p class="lead">Prends l'antenne depuis OBS. Pendant le direct, la programmation continue de tourner dessous : à la fin, la chaîne retrouve la grille à l'heure.</p>
+
+@if (!CanAntenna)
+{
+    <div class="panel"><p class="muted">Réservé aux régisseurs et aux administrateurs.</p></div>
+}
+else
+{
+    @foreach (var c in _channels)
+    {
+        var status = c.Enabled ? Monitor.Get(c.Id) : null;
+        <div class="panel" style="margin-bottom:16px" @key="c.Id">
+            <div class="row" style="align-items:center">
+                <h2 style="margin:0">@c.Number · @c.Name</h2>
+                @if (c.LiveMode != LiveMode.Arret)
+                {
+                    if (!c.Enabled) { <span class="badge off">Chaîne éteinte</span> }
+                    else if (status?.LiveOnAir == true) { <span class="badge bad">● En direct</span> }
+                    else if (status?.LiveSignal == true) { <span class="badge ok">Signal reçu</span> }
+                    else { <span class="badge off">En attente d'OBS</span> }
+                }
+                <span class="grow"></span>
+                <select value="@c.LiveMode" @onchange="e => SetModeAsync(c, e)">
+                    <option value="@LiveMode.Arret">Direct désactivé</option>
+                    <option value="@LiveMode.Auto">Automatique : à l'antenne dès qu'OBS envoie</option>
+                    <option value="@LiveMode.Manuel">Manuel : je donne l'antenne</option>
+                </select>
+            </div>
+
+            @if (c.LiveMode != LiveMode.Arret)
+            {
+                @if (status?.LiveError is { Length: > 0 } err && !status.LiveSignal)
+                {
+                    <div class="alert warn" style="margin-top:10px">Écoute en difficulté : @err</div>
+                }
+                @if (c.LiveMode == LiveMode.Manuel)
+                {
+                    <div class="row" style="margin-top:12px">
+                        @if (c.LiveTake)
+                        {
+                            <button class="btn" @onclick="() => TakeAsync(c, false)">Rendre l'antenne au programme</button>
+                            @if (status?.LiveOnAir != true) { <span class="small muted">Le direct passera dès que le signal arrive.</span> }
+                        }
+                        else
+                        {
+                            <button class="btn live" @onclick="() => TakeAsync(c, true)">● Prendre l'antenne</button>
+                            @if (status?.LiveSignal != true) { <span class="small muted">Aucun signal pour l'instant.</span> }
+                        }
+                    </div>
+                }
+
+                <h2>Réglages OBS</h2>
+                <p class="small">Paramètres → <b>Stream (Flux)</b> → Service : <b>Personnalisé</b>. Colle cette adresse dans <b>Serveur</b> et laisse la clé de stream vide :</p>
+                <div class="row">
+                    <span class="mono small" style="user-select:all;word-break:break-all">@(_shown.Contains(c.Id) ? Url(c, c.LiveKey ?? "") : Url(c, "••••••••"))</span>
+                    <button class="btn sm" @onclick="() => { if (!_shown.Remove(c.Id)) _shown.Add(c.Id); }">@(_shown.Contains(c.Id) ? "Masquer" : "Afficher la clé")</button>
+                </div>
+                <p class="small muted">Paramètres → Sortie : 4 000 à 6 000 kb/s, une image clé toutes les 2 s. L'adresse contient ta clé : ne la montre pas pendant un stream. À la maison, l'adresse doit être celle du conteneur sur ton réseau (192.168…), pas celle de ta box. Depuis l'extérieur, redirige le port <b>@Builder.LivePort(c)</b> en <b>UDP</b> vers la régie et remplace l'adresse par celle de ta box.</p>
+                <div class="row">
+                    <label class="check"><input type="checkbox" checked="@c.LiveBadge" @onchange="e => SetBadgeAsync(c, e.Value is true)" /> Étiquette « EN DIRECT » à l'écran</label>
+                    <span class="grow"></span>
+                    <button class="btn sm danger" @onclick="() => NewKeyAsync(c)">@(_confirmKey == c.Id ? "Confirmer : OBS devra être réglé à nouveau" : "Nouvelle clé")</button>
+                </div>
+            }
+        </div>
+    }
+}
+
+@code {
+    [CascadingParameter] private Task<AuthenticationState>? AuthState { get; set; }
+    private System.Security.Claims.ClaimsPrincipal _user = new();
+    private bool CanAntenna => Perm.Antenna(_user);
+    private List<Channel> _channels = new();
+    private readonly HashSet<int> _shown = new();
+    private int? _confirmKey;
+    private string _host = "";
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (AuthState is not null) _user = (await AuthState).User;
+        _host = new Uri(Nav.BaseUri).Host;
+        await using var db = await DbFactory.CreateDbContextAsync();
+        _channels = await db.Channels.AsNoTracking().OrderBy(c => c.Number).ToListAsync();
+        Monitor.Updated += OnUpdated;
+    }
+
+    private void OnUpdated() => _ = InvokeAsync(StateHasChanged);
+
+    private string Url(Channel c, string key) => $"srt://{_host}:{Builder.LivePort(c)}?mode=caller&latency=500000&passphrase={key}";
+
+    private static string CreateKey() =>
+        Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(12)).ToLowerInvariant();
+
+    private async Task UpdateAsync(Channel c, Action<Channel> change)
+    {
+        if (!CanAntenna) return;
+        await using var db = await DbFactory.CreateDbContextAsync();
+        var entity = await db.Channels.FindAsync(c.Id);
+        if (entity is null) return;
+        change(entity);
+        await db.SaveChangesAsync();
+        change(c);
+    }
+
+    private Task SetModeAsync(Channel c, ChangeEventArgs e)
+    {
+        if (!Enum.TryParse<LiveMode>(e.Value?.ToString(), out var mode)) return Task.CompletedTask;
+        var key = c.LiveKey is { Length: >= 10 } k ? k : CreateKey();
+        return UpdateAsync(c, x => { x.LiveMode = mode; x.LiveKey = key; x.LiveTake = false; });
+    }
+
+    private Task TakeAsync(Channel c, bool take) => UpdateAsync(c, x => x.LiveTake = take);
+
+    private Task SetBadgeAsync(Channel c, bool badge) => UpdateAsync(c, x => x.LiveBadge = badge);
+
+    private Task NewKeyAsync(Channel c)
+    {
+        if (_confirmKey != c.Id) { _confirmKey = c.Id; return Task.CompletedTask; }
+        _confirmKey = null;
+        var key = CreateKey();
+        return UpdateAsync(c, x => x.LiveKey = key);
+    }
+
+    public void Dispose() => Monitor.Updated -= OnUpdated;
+}

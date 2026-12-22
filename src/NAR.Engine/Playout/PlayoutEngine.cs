@@ -114,6 +114,35 @@ public sealed class PlayoutEngine(
         string? lastIncident = null;
         var lastLateWarning = 0L;
 
+        // Direct : posé par-dessus la programmation, qui continue de tourner dessous. Au retour, on
+        // retrouve la chaîne là où elle en serait sans l'intervention, donc à l'heure de la grille.
+        var liveConfig = config.Live;
+        var live = NewLive(liveConfig);
+        var liveOnAir = false;
+        long liveSince = 0, liveMissing = 0;
+        byte[] liveVideo = [], liveAudio = [];
+
+        var liveSwap = Task.CompletedTask;
+
+        async Task SwapLiveAsync(Task previous, LiveConfig wanted)
+        {
+            await previous;
+            await Task.Yield();
+            if (Interlocked.Exchange(ref live, null) is { } old) await old.DisposeAsync();
+            Volatile.Write(ref live, NewLive(wanted));
+        }
+
+        LiveInput? NewLive(LiveConfig c)
+        {
+            if (!c.Enabled) return null;
+            if (c.Passphrase.Length is < 10 or > 79)
+            {
+                _logger.LogWarning("Direct : phrase secrète absente ou trop courte (10 caractères au moins), écoute désactivée");
+                return null;
+            }
+            return new LiveInput(c, format, config.FfmpegPath, loggerFactory.CreateLogger<LiveInput>());
+        }
+
         var clock = Stopwatch.StartNew();
         long frame = 0;
 
@@ -199,6 +228,13 @@ public sealed class PlayoutEngine(
                 slateLogo = logoKey;
                 slate = ApologySlate.Create(format, next.Config.Overlays.Logo is { } l1 ? next.Config.Resolve(l1) : null, next.Config.Name, _logger);
             }
+
+            if (LiveInput.KeyOf(next.Config.Live) != LiveInput.KeyOf(liveConfig))
+            {
+                // À la suite du changement précédent : le port doit être libéré avant de rouvrir l'écoute.
+                liveSwap = SwapLiveAsync(liveSwap, next.Config.Live);
+            }
+            liveConfig = next.Config.Live;
 
             // Les préchargements devenus inutiles (élément retiré ou modifié) sont libérés.
             var keep = items.Select(Key).ToHashSet();
@@ -421,6 +457,37 @@ public sealed class PlayoutEngine(
                     }
                 }
 
+                // --- Direct ------------------------------------------------------------------
+                var input = Volatile.Read(ref live);
+                if (!liveOnAir && input is { Ready: true } && liveConfig.OnAir)
+                {
+                    liveOnAir = true;
+                    liveSince = frame;
+                    liveMissing = 0;
+                    if (liveVideo.Length == 0) (liveVideo, liveAudio) = (new byte[format.VideoFrameBytes], new byte[format.MaxAudioBytesPerFrame]);
+                    Buffer.BlockCopy(video, 0, liveVideo, 0, liveVideo.Length);
+                    asRun.Write("live", frame, rate.ToTimecode(frame), title: "Direct");
+                    _logger.LogInformation("{Tc} ● Prise d'antenne en direct", rate.ToTimecode(frame));
+                }
+                if (liveOnAir)
+                {
+                    if (input is not null && input.TryReadFrame(liveVideo, liveAudio.AsSpan(0, audioBytes))) liveMissing = 0;
+                    else
+                    {
+                        Array.Clear(liveAudio, 0, audioBytes); // image figée un court instant
+                        liveMissing++;
+                    }
+                    var lost = liveMissing > fps * liveConfig.LostSeconds;
+                    if (!liveConfig.OnAir || input is null || lost)
+                    {
+                        liveOnAir = false;
+                        var why = lost ? "signal perdu" : "rendu par la régie";
+                        asRun.Write("liveend", frame, rate.ToTimecode(frame), title: "Direct", framesPlayed: frame - liveSince, detail: why);
+                        _logger.LogInformation("{Tc} Fin du direct ({Why}) : retour au programme", rate.ToTimecode(frame), why);
+                    }
+                }
+                else input?.Trim();
+
                 // --- Envoi à l'encodeur ----------------------------------------------------
                 if (encoder.HasFailed && Stopwatch.GetElapsedTime(lastEncoderStart) > TimeSpan.FromSeconds(5))
                 {
@@ -435,15 +502,18 @@ public sealed class PlayoutEngine(
                 }
                 if (!encoder.HasFailed)
                 {
-                    var context = OverlayContextAt(frame);
-                    var output = video;
+                    var context = liveOnAir
+                        ? new OverlayContext(epoch + rate.TimeFromFrames(frame), OnAir: true, Overlay: true, IsProgramme: false, Rating: null,
+                            (frame - liveSince) / rate.FramesPerSecond, 10, null, null, Live: liveConfig.Badge)
+                        : OverlayContextAt(frame);
+                    var output = liveOnAir ? liveVideo : video;
                     if (overlays.IsActive(context))
                     {
-                        Buffer.BlockCopy(video, 0, dressed, 0, video.Length);
+                        Buffer.BlockCopy(output, 0, dressed, 0, video.Length);
                         overlays.Apply(dressed, context);
                         output = dressed;
                     }
-                    await encoder.SendAsync(output, audio.AsMemory(0, audioBytes), ct);
+                    await encoder.SendAsync(output, (liveOnAir ? liveAudio : audio).AsMemory(0, audioBytes), ct);
                 }
 
                 // --- Statut ------------------------------------------------------------------
@@ -460,7 +530,8 @@ public sealed class PlayoutEngine(
                         next >= 0 ? items[next].Title : null,
                         next >= 0 ? items[next].Id : null,
                         plan.Revision,
-                        Math.Round(lateMs, 1), encoder.QueuedFrames, underrunTotal, sourceFailures, encoderRestarts, lastIncident));
+                        Math.Round(lateMs, 1), encoder.QueuedFrames, underrunTotal, sourceFailures, encoderRestarts, lastIncident,
+                        LiveSignal: input?.Ready == true, LiveOnAir: liveOnAir, LiveError: input?.Error));
                 }
                 if (lateMs > 1000 && clock.ElapsedMilliseconds - lastLateWarning > 10_000)
                 {
@@ -481,6 +552,8 @@ public sealed class PlayoutEngine(
             EndCurrent("stop");
             foreach (var p in preloads.Values) await p.DisposeAsync();
             if (filler is not null) await filler.DisposeAsync();
+            await liveSwap;
+            if (live is not null) await live.DisposeAsync();
             await encoder.DisposeAsync();
             asRun.Write("shutdown", frame, rate.ToTimecode(frame));
             _logger.LogInformation("Moteur arrêté à {Tc}", rate.ToTimecode(frame));

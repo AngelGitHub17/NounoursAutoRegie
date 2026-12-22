@@ -230,6 +230,19 @@ namespace NAR.Server.Data.Migrations
                     b.Property<int?>("JinglePubFinId")
                         .HasColumnType("INTEGER");
 
+                    b.Property<bool>("LiveBadge")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("LiveKey")
+                        .HasMaxLength(79)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("LiveMode")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("LiveTake")
+                        .HasColumnType("INTEGER");
+
                     b.Property<bool>("Loop")
                         .HasColumnType("INTEGER");
 

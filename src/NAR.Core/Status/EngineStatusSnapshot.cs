@@ -20,4 +20,7 @@ public sealed record EngineStatusSnapshot(
     long UnderrunFrames,
     long SourceFailures,
     long EncoderRestarts,
-    string? LastIncident);
+    string? LastIncident,
+    bool LiveSignal = false,
+    bool LiveOnAir = false,
+    string? LiveError = null);

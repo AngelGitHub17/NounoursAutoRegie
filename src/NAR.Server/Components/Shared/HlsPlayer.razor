@@ -1,7 +1,10 @@
 @implements IAsyncDisposable
 @inject IJSRuntime JS
 
-<video @ref="_video" muted playsinline controls></video>
+<div class="player">
+    <video @ref="_video" muted playsinline controls></video>
+    <div class="player-diag" title="Avance en réserve, qualité reçue, débit de ta connexion mesuré par le lecteur, coupures depuis l'ouverture de la page"></div>
+</div>
 
 @code {
     [Parameter, EditorRequired] public string Url { get; set; } = "";

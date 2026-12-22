@@ -22,6 +22,8 @@ Remplaçant de NounoursTelevisionAutomatic, conçu comme un vrai logiciel d'auto
 - **Journal de diffusion** : tout ce qui est passé à l'antenne, jour par jour, avec durées, coupures, secours et incidents.
 - **Comptes locaux** (mot de passe haché PBKDF2) et **rôles appliqués** : Administrateur (tout), Programmateur (médiathèque, conducteurs), Régisseur (antenne, conducteurs), Lecture seule.
 - **Flux publics** sans connexion : `/live/<id>/index.m3u8` (HLS de chaque chaîne), `/live/chaines.m3u` (liste IPTV) et **`/live/epg.xml` (guide des programmes XMLTV, 48 h)**, prêts pour NounoursTV, Jellyfin et les lecteurs IPTV.
+- **Direct depuis OBS** : entrée **SRT chiffrée** par chaîne (port UDP 9000 + numéro interne, clé secrète). Mode automatique (l'antenne passe au direct dès qu'OBS envoie) ou manuel (« Prendre l'antenne »), étiquette « EN DIRECT », logo et horloge conservés. La programmation continue dessous : au retour, la chaîne est à l'heure de la grille. Signal perdu 4 s = retour automatique au programme.
+- **Lecture sans coupure** : le flux demande aux lecteurs de garder ~24 s d'avance (`EXT-X-START`), et l'aperçu de la régie affiche l'avance, la qualité, le débit mesuré et les coupures.
 - **Qualité adaptative** : l'encodeur produit aussi une version légère (360p, et 720p au choix) aux images clés alignées ; `master.m3u8` les propose toutes et le lecteur prend celle qui passe (régie à distance, Nounours.TV, téléphones). L'aperçu de la régie se limite à la taille de son lecteur.
 - **Diffusion vers l'extérieur** : un second port (**8091**) ne sert que les flux et le guide, protégés par une **clé de diffusion** ; c'est le seul à ouvrir sur la box, la régie (8090) reste sur le réseau local. La page **Diffusion** fabrique **nar.php**, le relais à déposer dans le site **Nounours.TV** (comme `stream.php` pour ErsatzTV : HTTPS, paliers d'abonnement, chaînes adultes), et donne les adresses de flux et de guide à recopier dans *Chaînes IPTV → Flux externe*. Le relais transmet les segments au fil de l'eau et les garde en cache (dix spectateurs = un seul envoi depuis la maison) ; « Tester le relais » mesure la liaison, et le **réglage Internet** (segments de 4 s, débit modéré) s'applique en un clic.
 - **Supervision** : un moteur (processus séparé) par chaîne allumée ; s'il plante, il est relancé seul et seule sa chaîne est touchée.
@@ -127,7 +129,7 @@ Nouvelle version : augmenter `<Version>` dans `Directory.Build.props` et pousser
 | 1 — Une chaîne à l'antenne ✅ | Médiathèque (dossiers, partages Windows, Jellyfin), analyse, conducteurs, régie web, EPG XMLTV, journal de diffusion, rôles | 7 jours sans intervention |
 | **2 — Programmation** ✅ | Programmes types (pub, jingles, épisodes suivants d'une série), grille de la semaine, remplissage automatique | NounoursTV bascule d'ErsatzTV |
 | 3 — Publicité et habillage | Atelier Rétro 95 ✅, habillage antenne ✅ ; campagnes, écrans pub, autres chartes | |
-| 4 — Direct | SRT, RTMP, NDI, prise d'antenne, retour grille | |
+| 4 — Direct | OBS en SRT, prise d'antenne, retour grille ✅ ; RTMP, NDI | |
 | 5 — Écosystème | NounoursAccount, NounoursBot, régie mobile, API publique | |
 
 ---
