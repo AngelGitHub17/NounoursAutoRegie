@@ -1,0 +1,148 @@
+@page "/sauvegardes"
+@attribute [Authorize(Roles = Roles.Admin)]
+@rendermode InteractiveServer
+@implements IDisposable
+@inject Sauvegardes Sauvegardes
+@inject Redemarrage Redemarrage
+
+<PageTitle>Sauvegardes — NounoursAutoRegie</PageTitle>
+
+<h1>Sauvegardes</h1>
+<p class="lead">Toute la régie dans un seul fichier : chaînes, grille, conducteurs, campagnes, comptes, réglages, logos et sons de l'atelier. Tes films n'y sont pas.</p>
+
+@if (_message is not null) { <div class="alert @(_ok ? "ok" : "error")">@_message</div> }
+
+<div class="panel" style="margin-bottom:16px">
+    <div class="row">
+        <h2 class="grow" style="margin:0">Mes sauvegardes</h2>
+        <button class="btn primary" disabled="@_busy" @onclick="() => CreateAsync(false)">Sauvegarder maintenant</button>
+        <button class="btn" disabled="@_busy" title="Ajoute les vidéos de l'atelier. Sans elles, la régie les refabrique après une restauration." @onclick="() => CreateAsync(true)">Avec les vidéos de l'atelier</button>
+    </div>
+    @if (_busy) { <p class="small muted">@_doing</p> }
+    @if (Sauvegardes.LastError is { } e) { <div class="alert warn" style="margin-top:10px">La dernière sauvegarde automatique a échoué : @e</div> }
+    <div class="table-wrap" style="margin-top:12px">
+        <table class="grid">
+            <thead><tr><th>Date</th><th>Type</th><th>Taille</th><th></th></tr></thead>
+            <tbody>
+                @foreach (var s in _list)
+                {
+                    <tr @key="s.Name">
+                        <td class="num">@s.At.ToString("dd/MM/yyyy HH:mm")</td>
+                        <td>@(s.Auto ? "automatique" : s.Name.Contains("-importee-") ? "importée" : s.Name.Contains("-complete-") ? "manuelle, avec vidéos" : "manuelle")</td>
+                        <td class="num">@($"{s.Size / 1048576.0:0.0} Mo")</td>
+                        <td>
+                            <div class="row" style="gap:6px;justify-content:flex-end">
+                                <a class="btn sm" href="@("/sauvegardes/" + s.Name)" download="@s.Name">Télécharger</a>
+                                @if (_confirm == s.Name)
+                                {
+                                    <span class="small">Remplacer toutes les données actuelles ? L'antenne s'arrête quelques secondes.</span>
+                                    <button class="btn sm danger" disabled="@_busy" @onclick="() => RestoreAsync(s.Name)">Oui, restaurer</button>
+                                    <button class="btn sm" @onclick="() => _confirm = null">Annuler</button>
+                                }
+                                else
+                                {
+                                    <button class="btn sm" disabled="@_busy" @onclick="() => _confirm = s.Name">Restaurer</button>
+                                    <button class="btn sm danger" @onclick="() => Delete(s.Name)">@(_confirmDelete == s.Name ? "Confirmer" : "Supprimer")</button>
+                                }
+                            </div>
+                        </td>
+                    </tr>
+                }
+                @if (_list.Count == 0) { <tr><td colspan="4" class="muted">Aucune sauvegarde. La première se fait toute seule deux minutes après le démarrage.</td></tr> }
+            </tbody>
+        </table>
+    </div>
+    <p class="small muted" style="margin-bottom:0">Une sauvegarde contient les comptes et les clés de la régie : garde-la pour toi. Télécharges-en une de temps en temps sur ton ordinateur, pour le jour où le disque du serveur lâche.</p>
+</div>
+
+<div class="panel" style="margin-bottom:16px">
+    <h2 style="margin-top:0">Restaurer depuis un fichier</h2>
+    <p class="small">Par exemple sur une régie toute neuve. Le fichier est contrôlé et ajouté à la liste ci-dessus ; tu choisis ensuite « Restaurer ». Tu te reconnecteras avec les comptes de la sauvegarde.</p>
+    <InputFile OnChange="UploadAsync" accept=".zip" disabled="@_busy" />
+</div>
+
+<div class="panel">
+    <h2 style="margin-top:0">Réglages</h2>
+    <label class="check"><input type="checkbox" @bind="_settings.Automatique" /> Sauvegarde automatique chaque nuit, vers 4 h 30</label>
+    <div class="form-grid" style="margin-top:10px">
+        <label class="field"><span>Nombre à garder</span><input type="number" min="1" max="60" @bind="_settings.Garder" /></label>
+        <label class="field"><span>Copier aussi dans ce dossier (facultatif)</span><input @bind="_settings.CopieVers" placeholder="ex. /mnt/sauvegardes" />
+            <small class="muted">Un autre disque, visible depuis la machine de la régie.</small></label>
+    </div>
+    <button class="btn primary" style="margin-top:12px" @onclick="SaveSettings">Enregistrer</button>
+</div>
+
+@code {
+    private List<SauvegardeInfo> _list = new();
+    private SauvegardeSettings _settings = new();
+    private string? _message, _confirm, _confirmDelete, _doing;
+    private bool _ok, _busy;
+
+    protected override void OnInitialized()
+    {
+        _settings = Sauvegardes.Settings;
+        _list = Sauvegardes.List();
+        Sauvegardes.Changed += Refresh;
+    }
+
+    private void Refresh() => _ = InvokeAsync(() => { _list = Sauvegardes.List(); StateHasChanged(); });
+
+    private async Task RunAsync(string doing, Func<Task<string>> work)
+    {
+        (_busy, _doing, _message) = (true, doing, null);
+        StateHasChanged();
+        try { (_message, _ok) = (await work(), true); }
+        catch (Exception ex) { (_message, _ok) = (ex.Message, false); }
+        _busy = false;
+        _list = Sauvegardes.List();
+    }
+
+    private Task CreateAsync(bool videos) => RunAsync("Sauvegarde en cours…", async () =>
+    {
+        await Sauvegardes.CreateAsync(videos, auto: false);
+        return "Sauvegarde terminée.";
+    });
+
+    private Task RestoreAsync(string name) => RunAsync("Contrôle de la sauvegarde…", async () =>
+    {
+        _confirm = null;
+        var path = Sauvegardes.PathOf(name) ?? throw new IOException("Cette sauvegarde n'existe plus.");
+        var manifest = await Sauvegardes.PrepareAsync(path);
+        Redemarrage.Lancer();
+        return $"Sauvegarde du {manifest.Date.ToLocalTime():dd/MM/yyyy HH:mm} prête. La régie redémarre : recharge la page dans une vingtaine de secondes.";
+    });
+
+    private Task UploadAsync(InputFileChangeEventArgs e) => RunAsync("Envoi du fichier…", async () =>
+    {
+        Directory.CreateDirectory(Sauvegardes.Dossier);
+        var temp = Path.Combine(Sauvegardes.Dossier, $".envoi-{Guid.NewGuid():N}");
+        try
+        {
+            await using (var target = File.Create(temp))
+            await using (var source = e.File.OpenReadStream(4L * 1024 * 1024 * 1024))
+                await source.CopyToAsync(target);
+            using (var zip = System.IO.Compression.ZipFile.OpenRead(temp))
+                if (zip.GetEntry("manifest.json") is null || zip.GetEntry("nar.db") is null) throw new InvalidDataException("Ce fichier n'est pas une sauvegarde de NounoursAutoRegie.");
+            File.Move(temp, Path.Combine(Sauvegardes.Dossier, $"nar-importee-{DateTime.Now:yyyyMMdd-HHmmss}.zip"));
+        }
+        catch (InvalidDataException ex) when (!ex.Message.StartsWith("Ce fichier")) { throw new InvalidDataException("Ce fichier n'est pas une sauvegarde de NounoursAutoRegie."); }
+        finally { File.Delete(temp); }
+        return "Fichier ajouté à la liste. Clique sur « Restaurer » pour l'utiliser.";
+    });
+
+    private void Delete(string name)
+    {
+        if (_confirmDelete != name) { _confirmDelete = name; return; }
+        _confirmDelete = null;
+        Sauvegardes.Delete(name);
+    }
+
+    private void SaveSettings()
+    {
+        var error = Sauvegardes.Save(_settings);
+        (_message, _ok) = (error ?? "Réglages enregistrés.", error is null);
+        _settings = Sauvegardes.Settings;
+    }
+
+    public void Dispose() => Sauvegardes.Changed -= Refresh;
+}

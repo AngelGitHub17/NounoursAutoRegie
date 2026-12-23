@@ -41,6 +41,8 @@ builder.Services.Configure<NarOptions>(builder.Configuration.GetSection("Nar"));
 var nar = builder.Configuration.GetSection("Nar").Get<NarOptions>() ?? new NarOptions();
 var dataDir = nar.ResolvedDataDirectory;
 Directory.CreateDirectory(dataDir);
+// Une sauvegarde à restaurer s'installe ici, avant l'ouverture de la base.
+var restored = Restauration.Apply(dataDir, m => Console.WriteLine($"{DateTime.Now:HH:mm:ss} {m}"));
 
 if (string.IsNullOrEmpty(builder.Configuration["ASPNETCORE_URLS"]) && string.IsNullOrEmpty(builder.Configuration["urls"]))
     builder.WebHost.UseUrls(nar.PublicPort > 0 && nar.PublicPort != nar.HttpPort
@@ -112,6 +114,14 @@ builder.Services.AddHostedService(sp => sp.GetRequiredService<EngineSupervisor>(
 builder.Services.AddSingleton<EngineMonitor>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<EngineMonitor>());
 builder.Services.AddHostedService<IngestWorker>();
+builder.Services.AddHttpClient("alertes", c => c.Timeout = TimeSpan.FromSeconds(15)).RemoveAllLoggers(); // les adresses sont secrètes
+foreach (var add in new Action[] { Single<Notifier>, Single<Sauvegardes>, Single<Verification>, Single<Alertes> }) add();
+void Single<T>() where T : class, IHostedService
+{
+    builder.Services.AddSingleton<T>();
+    builder.Services.AddHostedService(sp => sp.GetRequiredService<T>());
+}
+builder.Services.AddSingleton<Redemarrage>();
 builder.Services.Configure<HostOptions>(o => o.ShutdownTimeout = TimeSpan.FromSeconds(15));
 
 var app = builder.Build();
@@ -123,6 +133,7 @@ await using (var db = await app.Services.GetRequiredService<IDbContextFactory<Na
     // Journal WAL : les lectures (pages, moteurs) ne sont plus bloquées pendant une écriture.
     db.Database.ExecuteSqlRaw("PRAGMA journal_mode=WAL;");
 }
+if (restored) await Restauration.FinishAsync(app.Services.GetRequiredService<IDbContextFactory<NarDbContext>>(), dataDir);
 await app.Services.GetRequiredService<Seeder>().SeedAsync();
 await app.Services.GetRequiredService<ProgrammeTypes>().SeedAsync();
 app.Logger.LogInformation("NounoursAutoRegie {Version} — données dans {Data}",
@@ -184,7 +195,10 @@ app.MapAtelierFiles();
 app.MapAccountEndpoints();
 app.MapDiffusion();
 app.MapPublicite();
+app.MapSauvegardes();
 
 app.MapRazorComponents<App>().AddInteractiveServerRenderMode();
 
+var restart = app.Services.GetRequiredService<Redemarrage>();
 app.Run();
+restart.Relancer(args);

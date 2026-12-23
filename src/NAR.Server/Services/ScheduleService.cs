@@ -16,7 +16,7 @@ public sealed class ScheduleService(IDbContextFactory<NarDbContext> dbFactory, E
 {
     private const int MaxProgrammes = 5000;
 
-    public async Task<(Channel Channel, List<UpcomingProgramme> Items)?> UpcomingAsync(int channelId, TimeSpan horizon, CancellationToken ct = default)
+    public async Task<(Channel Channel, List<UpcomingProgramme> Items)?> UpcomingAsync(int channelId, TimeSpan horizon, CancellationToken ct = default, bool withBroken = false)
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         var channel = await db.Channels.AsNoTracking()
@@ -24,7 +24,8 @@ public sealed class ScheduleService(IDbContextFactory<NarDbContext> dbFactory, E
             .FirstOrDefaultAsync(c => c.Id == channelId, ct);
         if (channel is null) return null;
 
-        var entries = channel.Entries.OrderBy(e => e.Position).Where(e => e.Asset is { Status: AssetStatus.Pret }).ToList();
+        var entries = channel.Entries.OrderBy(e => e.Position)
+            .Where(e => e.Asset is { Status: AssetStatus.Pret } || withBroken && e.Asset?.Duration > TimeSpan.Zero).ToList();
         var result = new List<UpcomingProgramme>();
         if (!channel.Enabled || entries.Count == 0) return (channel, result);
 

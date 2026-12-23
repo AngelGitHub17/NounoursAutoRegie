@@ -18,6 +18,7 @@ public class NarDbContext(DbContextOptions<NarDbContext> options) : DbContext(op
     public DbSet<GrilleCase> GrilleCases => Set<GrilleCase>();
     public DbSet<Campagne> Campagnes => Set<Campagne>();
     public DbSet<PassagePub> PassagesPub => Set<PassagePub>();
+    public DbSet<Incident> Incidents => Set<Incident>();
 
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -66,6 +67,7 @@ public class NarDbContext(DbContextOptions<NarDbContext> options) : DbContext(op
             e.HasIndex(x => x.AtMs);
             e.Ignore(x => x.At);
         });
+        b.Entity<Incident>(e => { e.HasIndex(x => x.OpenedMs); e.HasIndex(x => x.ClosedMs); });
         b.Entity<SeriesProgress>(e => e.HasIndex(x => new { x.ChannelId, x.SeriesName }).IsUnique());
     }
 }

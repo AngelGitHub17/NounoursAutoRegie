@@ -59,11 +59,11 @@ public sealed class EngineSupervisor(
     /// <summary>Demande une réconciliation immédiate (chaîne allumée / éteinte depuis la régie).</summary>
     public void Wake() => _wake.Release();
 
-    public void Restart(int channelId)
+    public void Restart(int channelId, string reason = "Redémarrage demandé depuis la régie")
     {
         if (_engines.TryGetValue(channelId, out var engine))
         {
-            engine.AddLog("Redémarrage demandé depuis la régie");
+            engine.AddLog(reason);
             Kill(engine);
             engine.NextStartAt = DateTimeOffset.UtcNow;
             engine.QuickCrashes = 0;

@@ -1,0 +1,13 @@
+@implements IDisposable
+@inject Alertes Alertes
+
+@if (Alertes.Open.Count > 0)
+{
+    <span class="badge @(Alertes.Open[0].Level == NAR.Core.Alerts.AlertLevel.Critique ? "bad" : "warn")" title="@Alertes.Open[0].Title">@Alertes.Open.Count</span>
+}
+
+@code {
+    protected override void OnInitialized() => Alertes.Changed += Refresh;
+    private void Refresh() => _ = InvokeAsync(StateHasChanged);
+    public void Dispose() => Alertes.Changed -= Refresh;
+}

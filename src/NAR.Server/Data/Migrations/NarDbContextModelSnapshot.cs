@@ -444,6 +444,48 @@ namespace NAR.Server.Data.Migrations
                     b.ToTable("GrilleCases");
                 });
 
+            modelBuilder.Entity("NAR.Server.Data.Incident", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("ChannelId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long?>("ClosedMs")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Detail")
+                        .IsRequired()
+                        .HasMaxLength(2000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Key")
+                        .IsRequired()
+                        .HasMaxLength(120)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Level")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("OpenedMs")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ClosedMs");
+
+                    b.HasIndex("OpenedMs");
+
+                    b.ToTable("Incidents");
+                });
+
             modelBuilder.Entity("NAR.Server.Data.MediaAsset", b =>
                 {
                     b.Property<int>("Id")
@@ -739,6 +781,10 @@ namespace NAR.Server.Data.Migrations
                         .HasColumnType("INTEGER");
 
                     b.Property<DateTimeOffset?>("PrevuLe")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("RemplaceDe")
+                        .HasMaxLength(300)
                         .HasColumnType("TEXT");
 
                     b.Property<bool>("Remplissage")

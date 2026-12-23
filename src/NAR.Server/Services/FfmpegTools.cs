@@ -120,6 +120,31 @@ public sealed partial class FfmpegTools(IOptions<NarOptions> options, ILogger<Ff
         return NAR.Core.Scheduling.BreakPlanner.Best(target, blacks, silences, scenes);
     }
 
+    /// <summary>
+    /// Ouvre vraiment le média et décode quelques images au début et près de la fin (un fichier tronqué
+    /// s'ouvre souvent très bien). Null si tout va, sinon l'erreur.
+    /// </summary>
+    public async Task<string?> CheckReadableAsync(string path, TimeSpan duration, CancellationToken ct)
+    {
+        foreach (var at in new[] { 0, duration.TotalSeconds > 20 ? duration.TotalSeconds * 0.95 : -1 })
+        {
+            if (at < 0) continue;
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            limit.CancelAfter(TimeSpan.FromSeconds(45));
+            try
+            {
+                var (code, frames, log) = await RunAsync(_options.FfmpegPath,
+                    ["-hide_banner", "-v", "error", "-nostdin", "-ss", at.ToString("0.###", CultureInfo.InvariantCulture), "-i", path,
+                     "-map", "0:v:0", "-frames:v", "3", "-f", "framecrc", "-"], limit.Token);
+                if (frames.Split('\n').Any(l => l.Length > 0 && l[0] != '#')) continue;
+                var last = log.Trim().Split('\n').LastOrDefault(l => l.Trim().Length > 0)?.Trim();
+                return at > 0 ? "la fin du fichier est illisible, copie sans doute incomplète" : string.IsNullOrEmpty(last) ? $"aucune image lisible (code {code})" : last;
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return "la lecture ne répond pas (45 s)"; }
+        }
+        return null;
+    }
+
     [GeneratedRegex(@"black_start:([\d.]+) black_end:([\d.]+)")] private static partial Regex BlackRegex();
     [GeneratedRegex(@"silence_start: (-?[\d.]+)")] private static partial Regex SilenceStartRegex();
     [GeneratedRegex(@"silence_end: ([\d.]+)")] private static partial Regex SilenceEndRegex();

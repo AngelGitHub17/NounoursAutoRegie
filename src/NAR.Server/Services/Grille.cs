@@ -33,7 +33,8 @@ public sealed record GrilleReport(int Added, int Removed, int Purged, List<strin
 public sealed class Grille(IDbContextFactory<NarDbContext> dbFactory, ProgrammeTypes types, ILogger<Grille> logger)
 {
     private static readonly string[] JourCourt = ["Lun", "Mar", "Mer", "Jeu", "Ven", "Sam", "Dim"];
-    private static readonly SemaphoreSlim Lock = new(1, 1);
+    /// <summary>Une seule écriture automatique du conducteur à la fois (grille, remplacements).</summary>
+    internal static readonly SemaphoreSlim Lock = new(1, 1);
 
     public static string KeyOf(int caseId, DateTimeOffset start) =>
         $"grille:{caseId}:{start.ToLocalTime().ToString("yyyyMMddHHmm", CultureInfo.InvariantCulture)}";
@@ -134,7 +135,7 @@ public sealed class Grille(IDbContextFactory<NarDbContext> dbFactory, ProgrammeT
         if (regenerate)
         {
             var future = groups.Where(g => g.Anchor is { } a && a > now.AddMinutes(10)).OrderBy(g => g.Anchor).ToList();
-            await RewindSeriesAsync(db, channelId, future.SelectMany(g => g.Entries).Select(e => e.Asset).OfType<MediaAsset>(), ct);
+            await RewindSeriesAsync(db, channelId, future.SelectMany(g => g.Entries).Where(e => e.RemplaceDe is null).Select(e => e.Asset).OfType<MediaAsset>(), ct);
             foreach (var g in future)
             {
                 removed++;

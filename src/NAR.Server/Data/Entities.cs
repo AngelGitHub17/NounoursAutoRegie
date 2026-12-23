@@ -236,6 +236,9 @@ public class PlaylistEntry
     /// <summary>Remplissage automatique entre deux cases de la grille.</summary>
     public bool Remplissage { get; set; }
 
+    /// <summary>Programme d'origine, illisible, que la régie a remplacé par celui-ci.</summary>
+    [MaxLength(300)] public string? RemplaceDe { get; set; }
+
     /// <summary>Campagne publicitaire du spot.</summary>
     public int? CampagneId { get; set; }
 
@@ -494,4 +497,19 @@ public class PassagePub
     public bool Complet { get; set; }
 
     public DateTimeOffset At => DateTimeOffset.FromUnixTimeMilliseconds(AtMs).ToLocalTime();
+}
+
+/// <summary>Alerte levée par la régie (panne, fichier illisible, trou…), gardée pour l'historique.</summary>
+public class Incident
+{
+    public int Id { get; set; }
+    /// <summary>Problème surveillé (« moteur:3 »), le même d'un relevé à l'autre.</summary>
+    [MaxLength(120)] public string Key { get; set; } = "";
+    public int? ChannelId { get; set; }
+    public NAR.Core.Alerts.AlertLevel Level { get; set; }
+    [MaxLength(200)] public string Title { get; set; } = "";
+    [MaxLength(2000)] public string Detail { get; set; } = "";
+    /// <summary>Millisecondes Unix, comme <see cref="PassagePub.AtMs"/>.</summary>
+    public long OpenedMs { get; set; }
+    public long? ClosedMs { get; set; }
 }

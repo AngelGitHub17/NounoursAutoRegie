@@ -99,6 +99,7 @@ else if (_channel is not null)
                                     @e.DisplayTitle
                                     @if (e.Remplissage) { <span class="badge" style="margin-left:6px" title="Remplissage automatique entre deux cases">remplissage</span> }
                                     else if (e.GroupKey is not null && e.StartMode == StartMode.HeureFixe) { <span class="badge info" style="margin-left:6px" title="Programmé par la grille de la semaine">grille</span> }
+                                    @if (e.RemplaceDe is not null) { <span class="badge warn" style="margin-left:6px" title="Le fichier prévu ne s'ouvrait pas : la régie a choisi celui-ci">remplace « @e.RemplaceDe »</span> }
                                     @if (e.Asset?.Status is not AssetStatus.Pret)
                                     {
                                         <span class="badge @Fmt.Status(e.Asset!.Status).Css" style="margin-left:6px">@Fmt.Status(e.Asset.Status).Label</span>

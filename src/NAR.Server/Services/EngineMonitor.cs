@@ -25,6 +25,16 @@ public sealed class EngineMonitor(
 
     public int? PortOf(int channelId) => _ports.TryGetValue(channelId, out var p) ? p : null;
 
+    /// <summary>Un moteur lancé mais muet depuis une minute est bloqué : le superviseur ne le voit pas « mort », on le relance.</summary>
+    private void RestartIfFrozen(int channelId)
+    {
+        var limit = DateTimeOffset.UtcNow.AddSeconds(-60);
+        if (supervisor.Get(channelId) is not { StartedAt: { } started } || started > limit) return;
+        if (_status.TryGetValue(channelId, out var last) && last.At > limit) return;
+        logger.LogWarning("Moteur de la chaîne {Id} figé depuis plus d'une minute : relance", channelId);
+        supervisor.Restart(channelId, "Moteur figé (aucune réponse depuis une minute) : relance");
+    }
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         var http = httpFactory.CreateClient("engines");
@@ -47,12 +57,16 @@ public sealed class EngineMonitor(
                     {
                         try
                         {
-                            var snapshot = await http.GetFromJsonAsync<EngineStatusSnapshot>($"http://127.0.0.1:{p.Value}/status", stoppingToken);
+                            // Délai court : une chaîne figée ne doit pas retarder l'état des autres.
+                            using var limit = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
+                            limit.CancelAfter(TimeSpan.FromSeconds(2));
+                            var snapshot = await http.GetFromJsonAsync<EngineStatusSnapshot>($"http://127.0.0.1:{p.Value}/status", limit.Token);
                             if (snapshot is not null) _status[p.Key] = (snapshot, DateTimeOffset.UtcNow);
                         }
-                        catch (Exception ex) when (ex is not OperationCanceledException)
+                        catch (Exception) when (!stoppingToken.IsCancellationRequested)
                         {
-                            // Moteur en démarrage : pas encore de statut.
+                            // Moteur en démarrage (pas encore de statut) ou figé.
+                            RestartIfFrozen(p.Key);
                         }
                     });
                 await Task.WhenAll(tasks);
