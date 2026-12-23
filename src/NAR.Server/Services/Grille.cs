@@ -154,10 +154,13 @@ public sealed class Grille(IDbContextFactory<NarDbContext> dbFactory, ProgrammeT
         var spans = groups.Where(g => g.Anchor is not null).Select(g => (Start: g.Anchor!.Value, End: g.End!.Value)).ToList();
         var kinds = channel.RemplissageKinds.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .Select(k => Enum.TryParse<AssetKind>(k, out var kind) ? kind : (AssetKind?)null).OfType<AssetKind>().ToHashSet();
+        // Les spots d'une campagne ne servent jamais de remplissage : ils sortiraient de leurs dates et de leur quota.
+        var reserved = (await db.Campagnes.AsNoTracking().SelectMany(c => c.Spots).Select(s => s.AssetId).ToListAsync(ct)).ToHashSet();
         var pool = kinds.Count == 0 ? new List<MediaAsset>()
             : (await db.MediaAssets.AsNoTracking().Where(a => a.Status == AssetStatus.Pret && kinds.Contains(a.Kind)).ToListAsync(ct))
-              .Where(a => a.Duration > TimeSpan.Zero).ToList();
+              .Where(a => a.Duration > TimeSpan.Zero && !reserved.Contains(a.Id)).ToList();
 
+        var ads = await AdSession.OpenAsync(db, channel, ct);
         var added = 0;
         foreach (var occ in occurrences)
         {
@@ -173,13 +176,13 @@ public sealed class Grille(IDbContextFactory<NarDbContext> dbFactory, ProgrammeT
                 if (b.Type == BlocType.EpisodeSuivant && string.IsNullOrWhiteSpace(b.SeriesName) && !string.IsNullOrWhiteSpace(occ.Case.SeriesName))
                     series[b.Id] = occ.Case.SeriesName!;
             }
-            var expansion = await types.ExpandAsync(channelId, type.Id, choices, series, ct, hasardSiPasDeChoix: true);
+            var expansion = await types.ExpandAsync(channelId, type.Id, choices, series, ct, hasardSiPasDeChoix: true, start: occ.Start, ads: ads);
             warnings.AddRange(expansion.Warnings.Select(w => $"{label} : {w}"));
             if (expansion.Items.Count == 0) continue;
 
             // Enchaînement automatique (jingle pub, pubs, jingle fin de pub, jingle du programme) : il se
             // place juste avant la case, pour que le programme démarre pile à son heure.
-            var transition = await TransitionAsync(db, channel, type, expansion, ct);
+            var transition = await TransitionAsync(db, channel, type, expansion, ads, occ.Start, ct);
             var transitionDuration = transition.Aggregate(TimeSpan.Zero, (t, a) => t + a.Duration);
 
             var previous = spans.Where(s => s.Start < occ.Start).OrderBy(s => s.Start).LastOrDefault();
@@ -229,15 +232,16 @@ public sealed class Grille(IDbContextFactory<NarDbContext> dbFactory, ProgrammeT
 
             var key = occ.Key;
             var batch = filler.Select(a => new PlaylistEntry { ChannelId = channelId, AssetId = a.Id, GroupKey = key, Remplissage = true }).ToList();
-            batch.AddRange(transition.Select(a => new PlaylistEntry { ChannelId = channelId, AssetId = a.Id, GroupKey = key }));
-            batch.AddRange(expansion.Items.Select((item, n) => new PlaylistEntry
+            // Heures prévues recalculées sur le départ réel (une case « à la suite » a pu se décaler).
+            var cursor = start - transitionDuration;
+            foreach (var (item, first) in transition.Select(i => (i, false)).Concat(expansion.Items.Select((i, n) => (i, n == 0))))
             {
-                ChannelId = channelId,
-                AssetId = item.AssetId,
-                GroupKey = key,
-                StartMode = n == 0 ? StartMode.HeureFixe : StartMode.Enchaine,
-                FixedStart = n == 0 ? start : null,
-            }));
+                var entry = item.ToEntry(channelId, key);
+                if (entry.PrevuLe is not null || entry.CoupureAuto) entry.PrevuLe = cursor;
+                if (first) (entry.StartMode, entry.FixedStart) = (StartMode.HeureFixe, start);
+                batch.Add(entry);
+                cursor += item.Duration;
+            }
             var position = entries.Count == 0 ? 0 : entries.Max(e => e.Position) + 1;
             foreach (var e in batch) e.Position = position++;
             db.PlaylistEntries.AddRange(batch);
@@ -276,42 +280,20 @@ public sealed class Grille(IDbContextFactory<NarDbContext> dbFactory, ProgrammeT
     /// Enchaînement avant une case : jingle d'entrée pub → spots (durée voulue) → jingle de sortie pub →
     /// jingle Rétro 95 du programme. Les parties que le programme type contient déjà ne sont pas doublées.
     /// </summary>
-    public static async Task<List<MediaAsset>> TransitionAsync(NarDbContext db, Channel channel, ProgrammeType type, Expansion expansion, CancellationToken ct)
+    public static async Task<List<PlannedItem>> TransitionAsync(NarDbContext db, Channel channel, ProgrammeType type, Expansion expansion,
+        AdSession ads, DateTimeOffset programmeStart, CancellationToken ct)
     {
-        var list = new List<MediaAsset>();
+        var list = new List<PlannedItem>();
         if (!channel.EnchainementActif) return list;
 
-        async Task<MediaAsset?> Ready(int? id) => id is { } i
-            ? await db.MediaAssets.AsNoTracking().FirstOrDefaultAsync(a => a.Id == i && a.Status == AssetStatus.Pret, ct)
-            : null;
-
         if (channel.EnchainementPubSeconds > 0 && type.Blocs.All(b => b.Type != BlocType.EcranPub))
-        {
-            var target = TimeSpan.FromSeconds(Math.Clamp(channel.EnchainementPubSeconds, 10, 1800));
-            var spots = (await db.MediaAssets.AsNoTracking().Where(a => a.Status == AssetStatus.Pret && a.Kind == AssetKind.Spot).ToListAsync(ct))
-                .Where(a => a.Duration > TimeSpan.Zero).OrderBy(_ => Random.Shared.Next()).ToList();
-            var picked = new List<MediaAsset>();
-            var total = TimeSpan.Zero;
-            foreach (var spot in spots)
-            {
-                if (total + spot.Duration > target * 1.1) continue;
-                picked.Add(spot);
-                total += spot.Duration;
-                if (total >= target * 0.9) break;
-            }
-            if (picked.Count > 0)
-            {
-                if (await Ready(channel.JinglePubDebutId) is { } debut) list.Add(debut);
-                list.AddRange(picked);
-                if (await Ready(channel.JinglePubFinId) is { } fin) list.Add(fin);
-            }
-        }
+            list.AddRange(ads.Ecran(channel.EnchainementPubSeconds, programmeStart.AddSeconds(-channel.EnchainementPubSeconds), "Pub", jingles: true));
 
         if (channel.EnchainementJingleProgramme && !type.Blocs.Any(b => b.Type == BlocType.HabillageDuProgramme && (b.AtelierKind ?? 0) == 0))
         {
             var programme = expansion.Items.FirstOrDefault(i => i.Kind is AssetKind.Programme or AssetKind.Film or AssetKind.Episode);
             var asset = programme is null ? null : await db.MediaAssets.AsNoTracking().FirstOrDefaultAsync(a => a.Id == programme.AssetId, ct);
-            if (asset is not null && await ProgrammeTypes.FindCreationAsync(db, asset, 0, ct) is { } jingle) list.Add(jingle);
+            if (asset is not null && await ProgrammeTypes.FindCreationAsync(db, asset, 0, ct) is { } jingle) list.Add(PlannedItem.Of(jingle, "Jingle"));
         }
         return list;
     }

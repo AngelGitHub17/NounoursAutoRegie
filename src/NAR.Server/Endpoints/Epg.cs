@@ -108,6 +108,16 @@ public static class Epg
         var shows = items.Where(p => !Interstitials.Contains(p.Entry.Asset!.Kind)).ToList();
         // Une chaîne qui ne passe que de l'habillage : on affiche tout plutôt qu'un guide vide.
         if (shows.Count == 0) shows = items;
+        // Un programme coupé par la pub reste un seul programme : ses parties sont réunies.
+        var whole = new List<UpcomingProgramme>();
+        foreach (var p in shows)
+        {
+            if (whole.Count > 0 && whole[^1].Entry.AssetId == p.Entry.AssetId && p.Entry.InPoint > TimeSpan.Zero
+                && p.Start - whole[^1].End < TimeSpan.FromMinutes(30))
+                whole[^1] = whole[^1] with { End = p.End };
+            else whole.Add(p);
+        }
+        shows = whole;
         var merged = new List<(UpcomingProgramme, DateTimeOffset)>();
         for (var i = 0; i < shows.Count; i++)
         {

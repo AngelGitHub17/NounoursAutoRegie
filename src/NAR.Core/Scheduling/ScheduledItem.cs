@@ -17,6 +17,7 @@ namespace NAR.Core.Scheduling;
 /// <param name="Overlay">Habillage incrusté autorisé sur cet élément.</param>
 /// <param name="Programme">Programme (annoncé par « À suivre »), par opposition aux pubs et jingles.</param>
 /// <param name="Rating">Signalétique jeunesse (10, 12, 16, 18).</param>
+/// <param name="Ref">Référence recopiée dans le journal de diffusion.</param>
 public sealed record ScheduledItem(
     int Index,
     string Id,
@@ -28,7 +29,8 @@ public sealed record ScheduledItem(
     double GainDb = 0,
     bool Overlay = true,
     bool Programme = true,
-    int? Rating = null)
+    int? Rating = null,
+    string? Ref = null)
 {
     public bool IsFixed => FixedStartFrame.HasValue;
 }

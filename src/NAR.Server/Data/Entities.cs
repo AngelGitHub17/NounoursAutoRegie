@@ -100,6 +100,14 @@ public class Channel
     public int? JinglePubFinId { get; set; }
     public bool EnchainementJingleProgramme { get; set; } = true;
 
+    // Coupures pub à l'intérieur des longs programmes.
+    public bool CoupuresActives { get; set; }
+    /// <summary>Une coupure toutes les N minutes environ ; 0 = une seule, au milieu.</summary>
+    public int CoupureToutesMinutes { get; set; } = 30;
+    public int CoupurePubSeconds { get; set; } = 180;
+    /// <summary>Les programmes plus courts ne sont pas coupés.</summary>
+    public int CoupureProgrammeMinMinutes { get; set; } = 60;
+
     public int? FillerAssetId { get; set; }
     public MediaAsset? FillerAsset { get; set; }
 
@@ -194,6 +202,9 @@ public class MediaAsset
 
     /// <summary>Signalétique forcée : 0 = tous publics, 10/12/16/18 ; null = d'après la classification (Rating).</summary>
     public int? Signaletique { get; set; }
+
+    /// <summary>Coupures pub trouvées, « visé:retenu » en secondes, séparées par « | ».</summary>
+    [MaxLength(400)] public string? Coupures { get; set; }
     [MaxLength(300)] public string? Genres { get; set; }
     public DateTimeOffset AddedAt { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset? AnalyzedAt { get; set; }
@@ -224,6 +235,15 @@ public class PlaylistEntry
 
     /// <summary>Remplissage automatique entre deux cases de la grille.</summary>
     public bool Remplissage { get; set; }
+
+    /// <summary>Campagne publicitaire du spot.</summary>
+    public int? CampagneId { get; set; }
+
+    /// <summary>Coupure pub posée au moment visé, à affiner (noir ou silence proche).</summary>
+    public bool CoupureAuto { get; set; }
+
+    /// <summary>Heure prévue du spot (compte des passages) ou de la partie de programme.</summary>
+    public DateTimeOffset? PrevuLe { get; set; }
 
     public string DisplayTitle => string.IsNullOrWhiteSpace(TitleOverride) ? Asset?.Title ?? "?" : TitleOverride!;
 
@@ -418,4 +438,60 @@ public class GrilleCase
     public bool ALaSuite { get; set; }
 
     public static int Bit(DayOfWeek d) => 1 << (((int)d + 6) % 7);
+}
+
+/// <summary>Campagne publicitaire : des spots, une période, des tranches et un nombre de passages.</summary>
+public class Campagne
+{
+    public int Id { get; set; }
+    [MaxLength(120)] public string Name { get; set; } = "";
+    [MaxLength(120)] public string? Annonceur { get; set; }
+    public bool Active { get; set; } = true;
+
+    /// <summary>Chaîne concernée ; null = toutes.</summary>
+    public int? ChannelId { get; set; }
+    public Channel? Channel { get; set; }
+
+    public DateTime? Debut { get; set; }
+    /// <summary>Dernier jour inclus.</summary>
+    public DateTime? Fin { get; set; }
+    /// <summary>Lundi = 1 … dimanche = 64.</summary>
+    public int Jours { get; set; } = 127;
+    public TimeSpan HeureDebut { get; set; }
+    /// <summary>Égale au début = toute la journée ; plus petite = la tranche passe minuit.</summary>
+    public TimeSpan HeureFin { get; set; }
+    /// <summary>Passages par jour et par chaîne ; null = sans limite.</summary>
+    public int? PassagesParJour { get; set; } = 4;
+    /// <summary>Passages au total ; null = pas d'objectif.</summary>
+    public int? Objectif { get; set; }
+    /// <summary>1 normale, 2 haute, 3 prioritaire.</summary>
+    public int Priorite { get; set; } = 1;
+    public List<CampagneSpot> Spots { get; set; } = new();
+}
+
+public class CampagneSpot
+{
+    public int Id { get; set; }
+    public int CampagneId { get; set; }
+    public Campagne? Campagne { get; set; }
+    public int AssetId { get; set; }
+    public MediaAsset? Asset { get; set; }
+}
+
+/// <summary>Spot réellement passé à l'antenne, relevé dans le journal du moteur.</summary>
+public class PassagePub
+{
+    public int Id { get; set; }
+    public int ChannelId { get; set; }
+    /// <summary>Gardé même si la campagne ou le média disparaît.</summary>
+    public int? CampagneId { get; set; }
+    public int AssetId { get; set; }
+    [MaxLength(300)] public string Title { get; set; } = "";
+    /// <summary>Début, en millisecondes Unix (SQLite ne compare pas les dates avec fuseau).</summary>
+    public long AtMs { get; set; }
+    public double Seconds { get; set; }
+    /// <summary>Passé en entier (à une demi-seconde près).</summary>
+    public bool Complet { get; set; }
+
+    public DateTimeOffset At => DateTimeOffset.FromUnixTimeMilliseconds(AtMs).ToLocalTime();
 }

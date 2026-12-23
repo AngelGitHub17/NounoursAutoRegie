@@ -95,6 +95,36 @@ public sealed partial class FfmpegTools(IOptions<NarOptions> options, ILogger<Ff
         return code == 0 && File.Exists(output);
     }
 
+    /// <summary>
+    /// Meilleur moment pour couper autour de <paramref name="target"/> (± 90 s) : noir, silence,
+    /// changement de plan. Null si rien ne convient.
+    /// </summary>
+    public async Task<double?> FindCutAsync(string path, double target, TimeSpan duration, CancellationToken ct)
+    {
+        const double window = 90;
+        var from = Math.Max(0, target - window);
+        var length = Math.Min(window * 2, duration.TotalSeconds - from);
+        if (length < 5) return null;
+        var (code, _, log) = await RunAsync(_options.FfmpegPath,
+            ["-hide_banner", "-nostats", "-nostdin", "-ss", from.ToString("0.###", CultureInfo.InvariantCulture), "-t", length.ToString("0.###", CultureInfo.InvariantCulture),
+             "-i", path, "-map", "0:v:0", "-map", "0:a:0?",
+             "-vf", "scale=160:90:flags=fast_bilinear,blackdetect=d=0.12:pix_th=0.12,select='gt(scene,0.35)',showinfo",
+             "-af", "silencedetect=n=-38dB:d=0.25", "-f", "null", "-"], ct);
+        if (code != 0) return null;
+        double At(string text) => double.Parse(text, NumberStyles.Float, CultureInfo.InvariantCulture) + from;
+        var blacks = BlackRegex().Matches(log).Select(m => (At(m.Groups[1].Value), At(m.Groups[2].Value))).ToList();
+        var starts = SilenceStartRegex().Matches(log).Select(m => At(m.Groups[1].Value)).ToList();
+        var ends = SilenceEndRegex().Matches(log).Select(m => At(m.Groups[1].Value)).ToList();
+        var silences = starts.Select((s, i) => (s, i < ends.Count ? ends[i] : from + length)).ToList();
+        var scenes = SceneRegex().Matches(log).Select(m => At(m.Groups[1].Value)).ToList();
+        return NAR.Core.Scheduling.BreakPlanner.Best(target, blacks, silences, scenes);
+    }
+
+    [GeneratedRegex(@"black_start:([\d.]+) black_end:([\d.]+)")] private static partial Regex BlackRegex();
+    [GeneratedRegex(@"silence_start: (-?[\d.]+)")] private static partial Regex SilenceStartRegex();
+    [GeneratedRegex(@"silence_end: ([\d.]+)")] private static partial Regex SilenceEndRegex();
+    [GeneratedRegex(@"Parsed_showinfo.*?pts_time:\s*([\d.]+)")] private static partial Regex SceneRegex();
+
     private static string SimplifyRate(string rate)
     {
         var parts = rate.Split('/');

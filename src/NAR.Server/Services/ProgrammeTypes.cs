@@ -7,7 +7,18 @@ using NAR.Server.Data;
 namespace NAR.Server.Services;
 
 /// <summary>Un élément prévu par un programme type, avant insertion dans le conducteur.</summary>
-public sealed record PlannedItem(int AssetId, string Title, AssetKind Kind, TimeSpan Duration, string Bloc);
+public sealed record PlannedItem(int AssetId, string Title, AssetKind Kind, TimeSpan Duration, string Bloc,
+    TimeSpan? In = null, TimeSpan? Out = null, int? CampagneId = null, DateTimeOffset? Prevu = null)
+{
+    public static PlannedItem Of(MediaAsset a, string bloc) => new(a.Id, a.Title, a.Kind, a.Duration, bloc);
+
+    public PlaylistEntry ToEntry(int channelId, string? groupKey = null) => new()
+    {
+        ChannelId = channelId, AssetId = AssetId, GroupKey = groupKey,
+        InPoint = In > TimeSpan.Zero ? In : null, OutPoint = Out, CoupureAuto = Out is not null,
+        CampagneId = CampagneId, PrevuLe = Prevu,
+    };
+}
 
 /// <summary>Résultat du dépliage d'un programme type : les éléments, les remarques, et l'avancée des séries.</summary>
 public sealed record Expansion(int TypeId, string TypeName, List<PlannedItem> Items, List<string> Warnings, Dictionary<string, int> SeriesUpdates)
@@ -78,7 +89,8 @@ public sealed partial class ProgrammeTypes(IDbContextFactory<NarDbContext> dbFac
     /// <param name="seriesChoices">Série choisie pour chaque bloc « épisode suivant » sans série fixée.</param>
     /// <param name="hasardSiPasDeChoix">Grille : un bloc « au choix » sans choix est tiré au sort dans son type.</param>
     public async Task<Expansion> ExpandAsync(int channelId, int typeId, IReadOnlyDictionary<int, int> choices,
-        IReadOnlyDictionary<int, string> seriesChoices, CancellationToken ct = default, bool hasardSiPasDeChoix = false)
+        IReadOnlyDictionary<int, string> seriesChoices, CancellationToken ct = default, bool hasardSiPasDeChoix = false,
+        DateTimeOffset? start = null, AdSession? ads = null)
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         var type = await db.ProgrammeTypes.AsNoTracking()
@@ -92,7 +104,11 @@ public sealed partial class ProgrammeTypes(IDbContextFactory<NarDbContext> dbFac
         var resolved = new List<PlannedItem>?[blocs.Count];
         var onAir = (await db.PlaylistEntries.AsNoTracking().Where(e => e.ChannelId == channelId).Select(e => e.AssetId).ToListAsync(ct)).ToHashSet();
 
-        static PlannedItem Item(MediaAsset a, string bloc) => new(a.Id, a.Title, a.Kind, a.Duration, bloc);
+        var channel = await db.Channels.AsNoTracking().FirstAsync(c => c.Id == channelId, ct);
+        ads ??= await AdSession.OpenAsync(db, channel, ct);
+        var begin = start ?? DateTimeOffset.Now;
+
+        static PlannedItem Item(MediaAsset a, string bloc) => PlannedItem.Of(a, bloc);
 
         // 1. Tout sauf l'habillage, qui dépend du programme.
         for (var i = 0; i < blocs.Count; i++)
@@ -164,23 +180,13 @@ public sealed partial class ProgrammeTypes(IDbContextFactory<NarDbContext> dbFac
 
                 case BlocType.EcranPub:
                 {
-                    var target = TimeSpan.FromSeconds(Math.Clamp(b.DurationSeconds ?? 120, 10, 1800));
-                    var spots = (await db.MediaAssets.AsNoTracking()
-                            .Where(a => a.Status == AssetStatus.Pret && a.Kind == AssetKind.Spot)
-                            .ToListAsync(ct))
-                        .Where(a => a.Duration > TimeSpan.Zero)
-                        .OrderBy(_ => Random.Shared.Next()).ToList();
-                    if (spots.Count == 0) { warnings.Add($"« {label} » : aucun spot pub dans la médiathèque."); break; }
-                    var list = new List<PlannedItem>();
-                    var total = TimeSpan.Zero;
-                    foreach (var s in spots)
+                    var at = begin + resolved.Take(i).Where(r => r is not null).SelectMany(r => r!).Aggregate(TimeSpan.Zero, (t, x) => t + x.Duration);
+                    var list = ads.Ecran(b.DurationSeconds ?? 120, at, label, jingles: false);
+                    if (list.Count == 0)
                     {
-                        if (total + s.Duration > target * 1.1) continue;
-                        list.Add(Item(s, label));
-                        total += s.Duration;
-                        if (total >= target * 0.9) break;
+                        warnings.Add(ads.HasSpots ? $"« {label} » : aucun spot ne peut passer à cette heure (campagnes, durées)." : $"« {label} » : aucun spot pub dans la médiathèque.");
+                        break;
                     }
-                    if (list.Count == 0) list.Add(Item(spots.MinBy(s => s.Duration)!, label));
                     resolved[i] = list;
                     break;
                 }
@@ -205,6 +211,14 @@ public sealed partial class ProgrammeTypes(IDbContextFactory<NarDbContext> dbFac
         }
 
         var items = resolved.Where(r => r is not null).SelectMany(r => r!).ToList();
+
+        // 3. Coupures pub à l'intérieur des longs programmes.
+        if (channel.CoupuresActives)
+        {
+            var ids = items.Select(x => x.AssetId).Distinct().ToList();
+            var assets = await db.MediaAssets.AsNoTracking().Where(a => ids.Contains(a.Id)).ToDictionaryAsync(a => a.Id, ct);
+            items = ads.Couper(channel, items, assets, begin);
+        }
         return new Expansion(type.Id, type.Name, items, warnings, series);
     }
 
@@ -215,13 +229,8 @@ public sealed partial class ProgrammeTypes(IDbContextFactory<NarDbContext> dbFac
         if (expansion.Items.Count == 0) return null;
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         var entries = await db.PlaylistEntries.Where(e => e.ChannelId == channelId).OrderBy(e => e.Position).ToListAsync(ct);
-        var added = expansion.Items.Select((item, n) => new PlaylistEntry
-        {
-            ChannelId = channelId,
-            AssetId = item.AssetId,
-            StartMode = n == 0 && fixedStart is not null ? StartMode.HeureFixe : StartMode.Enchaine,
-            FixedStart = n == 0 ? fixedStart : null,
-        }).ToList();
+        var added = expansion.Items.Select(item => item.ToEntry(channelId)).ToList();
+        if (fixedStart is not null) (added[0].StartMode, added[0].FixedStart) = (StartMode.HeureFixe, fixedStart);
         entries.InsertRange(Math.Clamp(insertAt, 0, entries.Count), added);
         db.PlaylistEntries.AddRange(added);
         for (var i = 0; i < entries.Count; i++) entries[i].Position = i;

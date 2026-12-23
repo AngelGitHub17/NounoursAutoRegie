@@ -1,0 +1,280 @@
+@page "/publicite"
+@rendermode InteractiveServer
+@inject IDbContextFactory<NarDbContext> DbFactory
+
+<PageTitle>Publicité — NounoursAutoRegie</PageTitle>
+
+<h1>Publicité</h1>
+<p class="lead">Des campagnes avec leurs spots, leurs dates, leurs horaires et leur nombre de passages. Les écrans pub de la grille les répartissent dans la journée ; les spots sans campagne complètent.</p>
+
+@if (_message is not null) { <div class="alert @(_ok ? "ok" : "error")">@_message</div> }
+
+<div class="layout-2" style="grid-template-columns: 300px minmax(0, 1fr)">
+    <div class="panel">
+        <h2 style="margin-top:0">Campagnes</h2>
+        @foreach (var c in _campaigns)
+        {
+            var (state, css) = State(c);
+            <div class="item-card" @onclick="() => Select(c)" style="cursor:pointer;padding:8px;border-bottom:1px solid var(--line);@(_edit?.Id == c.Id ? "background:var(--panel-2)" : "")">
+                <b>@c.Name</b> <span class="badge @css">@state</span>
+                <div class="small muted">@(c.Annonceur is { Length: > 0 } a ? a + " · " : "")@c.Spots.Count spot(s) · @(c.PassagesParJour is { } q ? $"{q}/jour" : "sans limite")</div>
+            </div>
+        }
+        @if (_campaigns.Count == 0) { <p class="small muted">Aucune campagne : les spots de la médiathèque passent au hasard, à tour de rôle.</p> }
+        @if (CanEdit) { <button class="btn" style="margin-top:12px" @onclick="New">+ Nouvelle campagne</button> }
+    </div>
+
+    <div>
+        @if (_edit is { } e)
+        {
+            <div class="panel" style="margin-bottom:16px">
+                <h2 style="margin-top:0">@(e.Id == 0 ? "Nouvelle campagne" : "Campagne")</h2>
+                <fieldset disabled="@(!CanEdit)" style="border:0;padding:0;margin:0">
+                <div class="form-grid">
+                    <label class="field"><span>Nom</span><input @bind="e.Name" maxlength="120" /></label>
+                    <label class="field"><span>Annonceur</span><input @bind="e.Annonceur" maxlength="120" placeholder="facultatif" /></label>
+                    <label class="field"><span>Chaîne</span>
+                        <select @bind="e.ChannelId">
+                            <option value="">Toutes les chaînes</option>
+                            @foreach (var c in _channels) { <option value="@c.Id">@c.Name</option> }
+                        </select>
+                    </label>
+                    <label class="field"><span>Priorité</span>
+                        <select @bind="e.Priorite">
+                            <option value="1">Normale</option><option value="2">Haute</option><option value="3">Prioritaire</option>
+                        </select>
+                    </label>
+                    <label class="field"><span>Premier jour</span><input type="date" @bind="e.Debut" /></label>
+                    <label class="field"><span>Dernier jour (inclus)</span><input type="date" @bind="e.Fin" /></label>
+                    <label class="field"><span>À partir de</span><input type="time" value="@e.HeureDebut.ToString(@"hh\:mm")" @onchange="v => e.HeureDebut = Time(v, e.HeureDebut)" /></label>
+                    <label class="field"><span>Jusqu'à (même heure = toute la journée)</span><input type="time" value="@e.HeureFin.ToString(@"hh\:mm")" @onchange="v => e.HeureFin = Time(v, e.HeureFin)" /></label>
+                    <label class="field"><span>Passages par jour et par chaîne (vide = sans limite)</span><input type="number" min="1" max="500" @bind="e.PassagesParJour" /></label>
+                    <label class="field"><span>Passages au total (vide = pas d'objectif)</span><input type="number" min="1" max="1000000" @bind="e.Objectif" /></label>
+                </div>
+                <div class="row" style="margin-top:10px;gap:2px">
+                    @for (var d = 0; d < 7; d++)
+                    {
+                        var bit = 1 << d;
+                        <button type="button" class="btn sm @((e.Jours & bit) != 0 ? "primary" : "")" style="min-width:32px" @onclick="() => e.Jours ^= bit">@Letters[d]</button>
+                    }
+                    <label class="check" style="margin-left:16px"><input type="checkbox" @bind="e.Active" /> Active</label>
+                </div>
+
+                <h2>Spots</h2>
+                @if (_spots.Count == 0)
+                {
+                    <p class="small muted">Aucun spot. Dans la Médiathèque, donne le type « Spot » à tes publicités.</p>
+                }
+                <div style="max-height:220px;overflow:auto">
+                    @foreach (var s in _spots)
+                    {
+                        <label class="check" style="display:flex;padding:3px 0"><input type="checkbox" checked="@_chosen.Contains(s.Id)" @onchange="v => Choose(s.Id, v.Value is true)" />
+                            <span>@s.Title <span class="muted small mono">@Fmt.Duration(s.Duration)</span></span></label>
+                    }
+                </div>
+                </fieldset>
+                @if (CanEdit)
+                {
+                    <div class="row" style="margin-top:14px">
+                        <button class="btn primary" @onclick="SaveAsync">Enregistrer</button>
+                        <button class="btn" @onclick="() => _edit = null">Fermer</button>
+                        <span class="grow"></span>
+                        @if (e.Id != 0) { <button class="btn danger" @onclick="DeleteAsync">@(_confirmDelete ? "Confirmer la suppression" : "Supprimer")</button> }
+                    </div>
+                    <p class="small muted">Une modification compte pour les prochaines programmations. Pour refaire les jours déjà prêts : Grille → « Refaire les cases à venir ».</p>
+                }
+            </div>
+        }
+
+        <div class="panel">
+            <div class="row">
+                <h2 style="margin:0" class="grow">Bilan de diffusion</h2>
+                <select value="@_channelFilter" @onchange="FilterAsync">
+                    <option value="">Toutes les chaînes</option>
+                    @foreach (var c in _channels) { <option value="@c.Id">@c.Name</option> }
+                </select>
+                <input type="date" @bind="_from" @bind:after="LoadReportAsync" />
+                <input type="date" @bind="_to" @bind:after="LoadReportAsync" />
+                <a class="btn sm" href="@CsvUrl" download>Exporter (CSV)</a>
+            </div>
+            <p class="small muted">Ce qui est réellement passé, relevé dans le journal du moteur. Un spot caché par un direct n'est pas compté.</p>
+            <div class="table-wrap">
+                <table class="grid">
+                    <thead><tr><th>Campagne</th><th>Passages</th><th>Complets</th><th>Temps d'antenne</th><th>Objectif total</th><th>Prévus</th></tr></thead>
+                    <tbody>
+                        @foreach (var r in _report)
+                        {
+                            <tr>
+                                <td>@r.Name<div class="small muted">@r.Advertiser</div></td>
+                                <td class="num">@r.Count</td>
+                                <td class="num">@(r.Count == 0 ? "–" : $"{100 * r.Complete / r.Count} %")</td>
+                                <td class="num">@Fmt.Duration(TimeSpan.FromSeconds(r.Seconds))</td>
+                                <td>
+                                    @if (r.Goal is { } g)
+                                    {
+                                        <div class="small">@r.Total / @g</div>
+                                        <div class="bar"><div style="width:@(Math.Min(100, 100 * r.Total / Math.Max(1, g)))%"></div></div>
+                                    }
+                                    else { <span class="muted">–</span> }
+                                </td>
+                                <td class="num">@r.Planned</td>
+                            </tr>
+                        }
+                        @if (_report.Count == 0) { <tr><td colspan="6" class="muted">Aucun passage sur cette période.</td></tr> }
+                    </tbody>
+                </table>
+            </div>
+            @if (_hours.Max() > 0)
+            {
+                <h2>Passages par heure</h2>
+                <div class="hours">
+                    @for (var h = 0; h < 24; h++)
+                    {
+                        <div title="@h h : @_hours[h] passage(s)"><i style="height:@(100 * _hours[h] / _hours.Max())%"></i><span>@h</span></div>
+                    }
+                </div>
+            }
+        </div>
+    </div>
+</div>
+
+@code {
+    [CascadingParameter] private Task<AuthenticationState>? AuthState { get; set; }
+    private System.Security.Claims.ClaimsPrincipal _user = new();
+    private bool CanEdit => Perm.Library(_user);
+
+    private string CsvUrl => $"/publicite/bilan.csv?du={_from:yyyy-MM-dd}&au={_to:yyyy-MM-dd}" + (_channelFilter is { } f ? $"&chaine={f}" : "");
+
+    private const string Letters = "LMMJVSD";
+
+    private sealed record Line(string Name, string? Advertiser, int Count, int Complete, double Seconds, int? Goal, int Total, int Planned);
+
+    private List<Campagne> _campaigns = new();
+    private List<Channel> _channels = new();
+    private List<MediaAsset> _spots = new();
+    private Campagne? _edit;
+    private HashSet<int> _chosen = new();
+    private List<Line> _report = new();
+    private readonly int[] _hours = new int[24];
+    private DateTime _from = DateTime.Today.AddDays(-6), _to = DateTime.Today;
+    private int? _channelFilter;
+    private string? _message;
+    private bool _ok, _confirmDelete;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (AuthState is not null) _user = (await AuthState).User;
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        _campaigns = await db.Campagnes.AsNoTracking().Include(c => c.Spots).OrderBy(c => c.Name).ToListAsync();
+        _channels = await db.Channels.AsNoTracking().OrderBy(c => c.Number).ToListAsync();
+        _spots = await db.MediaAssets.AsNoTracking().Where(a => a.Kind == AssetKind.Spot && a.Status == AssetStatus.Pret).OrderBy(a => a.Title).ToListAsync();
+        await LoadReportAsync();
+    }
+
+    private Task FilterAsync(ChangeEventArgs e)
+    {
+        _channelFilter = int.TryParse(e.Value?.ToString(), out var id) ? id : null;
+        return LoadReportAsync();
+    }
+
+    private async Task LoadReportAsync()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        var from = new DateTimeOffset(DateTime.SpecifyKind(_from.Date, DateTimeKind.Local)).ToUnixTimeMilliseconds();
+        var to = new DateTimeOffset(DateTime.SpecifyKind(_to.Date.AddDays(1), DateTimeKind.Local)).ToUnixTimeMilliseconds();
+        var rows = await db.PassagesPub.AsNoTracking().Where(p => p.AtMs >= from && p.AtMs < to && (_channelFilter == null || p.ChannelId == _channelFilter)).ToListAsync();
+        var totals = await db.PassagesPub.Where(p => p.CampagneId != null).GroupBy(p => p.CampagneId!.Value).Select(g => new { g.Key, N = g.Count() }).ToDictionaryAsync(g => g.Key, g => g.N);
+        var now = DateTimeOffset.Now;
+        var planned = (await db.PlaylistEntries.AsNoTracking().Where(x => x.PrevuLe != null && x.InPoint == null && x.OutPoint == null && (_channelFilter == null || x.ChannelId == _channelFilter))
+            .Select(x => new { x.CampagneId, x.PrevuLe }).ToListAsync()).Where(x => x.PrevuLe > now).GroupBy(x => x.CampagneId ?? 0).ToDictionary(g => g.Key, g => g.Count());
+
+        Line Build(string name, string? who, int id, int? goal)
+        {
+            var mine = rows.Where(p => (p.CampagneId ?? 0) == id).ToList();
+            return new Line(name, who, mine.Count, mine.Count(p => p.Complet), mine.Sum(p => p.Seconds), goal, totals.GetValueOrDefault(id), planned.GetValueOrDefault(id));
+        }
+        _report = _campaigns.Select(c => Build(c.Name, c.Annonceur, c.Id, c.Objectif)).ToList();
+        var free = Build("Spots sans campagne", null, 0, null);
+        if (free.Count + free.Planned > 0) _report.Add(free);
+        var gone = rows.Where(p => p.CampagneId is { } id && _campaigns.All(c => c.Id != id)).ToList();
+        if (gone.Count > 0) _report.Add(new Line("Campagnes supprimées", null, gone.Count, gone.Count(p => p.Complet), gone.Sum(p => p.Seconds), null, 0, 0));
+        Array.Clear(_hours);
+        foreach (var p in rows) _hours[p.At.Hour]++;
+    }
+
+    private static (string, string) State(Campagne c) =>
+        !c.Active ? ("en pause", "off")
+        : c.Fin is { } f && f.Date < DateTime.Today ? ("terminée", "off")
+        : c.Debut is { } d && d.Date > DateTime.Today ? ("à venir", "info")
+        : c.Spots.Count == 0 ? ("sans spot", "warn")
+        : ("en cours", "ok");
+
+    private void New()
+    {
+        (_message, _confirmDelete) = (null, false);
+        _edit = new Campagne { Name = "Nouvelle campagne", Debut = DateTime.Today };
+        _chosen = new();
+    }
+
+    private void Select(Campagne c)
+    {
+        (_message, _confirmDelete) = (null, false);
+        _edit = new Campagne
+        {
+            Id = c.Id, Name = c.Name, Annonceur = c.Annonceur, Active = c.Active, ChannelId = c.ChannelId, Debut = c.Debut, Fin = c.Fin, Jours = c.Jours,
+            HeureDebut = c.HeureDebut, HeureFin = c.HeureFin, PassagesParJour = c.PassagesParJour, Objectif = c.Objectif, Priorite = c.Priorite,
+        };
+        _chosen = c.Spots.Select(s => s.AssetId).ToHashSet();
+    }
+
+    private void Choose(int id, bool chosen)
+    {
+        if (chosen) _chosen.Add(id); else _chosen.Remove(id);
+    }
+
+    private static TimeSpan Time(ChangeEventArgs e, TimeSpan old) =>
+        TimeSpan.TryParse(e.Value?.ToString(), System.Globalization.CultureInfo.InvariantCulture, out var t) ? t : old;
+
+    private async Task SaveAsync()
+    {
+        if (!CanEdit || _edit is not { } e) return;
+        var error = string.IsNullOrWhiteSpace(e.Name) ? "Donne un nom à la campagne."
+            : (e.Jours & 127) == 0 ? "Choisis au moins un jour."
+            : e.Debut is { } d && e.Fin is { } f && f < d ? "Le dernier jour est avant le premier."
+            : null;
+        if (error is not null) { (_message, _ok) = (error, false); return; }
+
+        await using var db = await DbFactory.CreateDbContextAsync();
+        var entity = e.Id == 0 ? new Campagne() : await db.Campagnes.Include(c => c.Spots).FirstOrDefaultAsync(c => c.Id == e.Id);
+        if (entity is null) { (_message, _ok) = ("Cette campagne n'existe plus.", false); return; }
+        if (e.Id == 0) db.Campagnes.Add(entity);
+        entity.Name = e.Name.Trim();
+        entity.Annonceur = string.IsNullOrWhiteSpace(e.Annonceur) ? null : e.Annonceur.Trim();
+        (entity.Active, entity.ChannelId, entity.Debut, entity.Fin, entity.Jours) = (e.Active, e.ChannelId, e.Debut, e.Fin, e.Jours & 127);
+        (entity.HeureDebut, entity.HeureFin, entity.Priorite) = (e.HeureDebut, e.HeureFin, Math.Clamp(e.Priorite, 1, 3));
+        entity.PassagesParJour = e.PassagesParJour is > 0 ? e.PassagesParJour : null;
+        entity.Objectif = e.Objectif is > 0 ? e.Objectif : null;
+        entity.Spots.RemoveAll(s => !_chosen.Contains(s.AssetId));
+        foreach (var id in _chosen.Where(id => entity.Spots.All(s => s.AssetId != id)).ToList()) entity.Spots.Add(new CampagneSpot { AssetId = id });
+        await db.SaveChangesAsync();
+        e.Id = entity.Id;
+        await LoadAsync();
+        (_message, _ok) = (_chosen.Count == 0 ? $"« {entity.Name} » enregistrée, mais elle n'a aucun spot." : $"« {entity.Name} » enregistrée.", _chosen.Count > 0);
+    }
+
+    private async Task DeleteAsync()
+    {
+        if (!CanEdit || _edit is null) return;
+        if (!_confirmDelete) { _confirmDelete = true; return; }
+        await using var db = await DbFactory.CreateDbContextAsync();
+        await db.Campagnes.Where(c => c.Id == _edit.Id).ExecuteDeleteAsync();
+        (_edit, _confirmDelete) = (null, false);
+        await LoadAsync();
+        (_message, _ok) = ("Campagne supprimée. Ses passages restent dans le bilan.", true);
+    }
+}

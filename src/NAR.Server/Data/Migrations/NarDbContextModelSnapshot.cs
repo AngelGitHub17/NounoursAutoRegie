@@ -173,6 +173,79 @@ namespace NAR.Server.Data.Migrations
                     b.ToTable("AtelierSounds");
                 });
 
+            modelBuilder.Entity("NAR.Server.Data.Campagne", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("Active")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Annonceur")
+                        .HasMaxLength(120)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("ChannelId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime?>("Debut")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("Fin")
+                        .HasColumnType("TEXT");
+
+                    b.Property<TimeSpan>("HeureDebut")
+                        .HasColumnType("TEXT");
+
+                    b.Property<TimeSpan>("HeureFin")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Jours")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(120)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("Objectif")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("PassagesParJour")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Priorite")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ChannelId");
+
+                    b.ToTable("Campagnes");
+                });
+
+            modelBuilder.Entity("NAR.Server.Data.CampagneSpot", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("AssetId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("CampagneId")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AssetId");
+
+                    b.HasIndex("CampagneId");
+
+                    b.ToTable("CampagneSpot");
+                });
+
             modelBuilder.Entity("NAR.Server.Data.Channel", b =>
                 {
                     b.Property<int>("Id")
@@ -180,6 +253,18 @@ namespace NAR.Server.Data.Migrations
                         .HasColumnType("INTEGER");
 
                     b.Property<int>("AudioBitrateKbps")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("CoupureProgrammeMinMinutes")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("CoupurePubSeconds")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("CoupureToutesMinutes")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("CoupuresActives")
                         .HasColumnType("INTEGER");
 
                     b.Property<DateTimeOffset>("CreatedAt")
@@ -373,6 +458,10 @@ namespace NAR.Server.Data.Migrations
 
                     b.Property<string>("AudioCodec")
                         .HasMaxLength(32)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Coupures")
+                        .HasMaxLength(400)
                         .HasColumnType("TEXT");
 
                     b.Property<TimeSpan>("Duration")
@@ -571,6 +660,45 @@ namespace NAR.Server.Data.Migrations
                     b.ToTable("MediaFolders");
                 });
 
+            modelBuilder.Entity("NAR.Server.Data.PassagePub", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("AssetId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("AtMs")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("CampagneId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("ChannelId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("Complet")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<double>("Seconds")
+                        .HasColumnType("REAL");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasMaxLength(300)
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AtMs");
+
+                    b.HasIndex("ChannelId", "AtMs", "AssetId")
+                        .IsUnique();
+
+                    b.ToTable("PassagesPub");
+                });
+
             modelBuilder.Entity("NAR.Server.Data.PlaylistEntry", b =>
                 {
                     b.Property<int>("Id")
@@ -580,7 +708,13 @@ namespace NAR.Server.Data.Migrations
                     b.Property<int>("AssetId")
                         .HasColumnType("INTEGER");
 
+                    b.Property<int?>("CampagneId")
+                        .HasColumnType("INTEGER");
+
                     b.Property<int>("ChannelId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("CoupureAuto")
                         .HasColumnType("INTEGER");
 
                     b.Property<DateTimeOffset?>("FixedStart")
@@ -603,6 +737,9 @@ namespace NAR.Server.Data.Migrations
 
                     b.Property<int>("Position")
                         .HasColumnType("INTEGER");
+
+                    b.Property<DateTimeOffset?>("PrevuLe")
+                        .HasColumnType("TEXT");
 
                     b.Property<bool>("Remplissage")
                         .HasColumnType("INTEGER");
@@ -736,6 +873,35 @@ namespace NAR.Server.Data.Migrations
                     b.Navigation("Sound");
                 });
 
+            modelBuilder.Entity("NAR.Server.Data.Campagne", b =>
+                {
+                    b.HasOne("NAR.Server.Data.Channel", "Channel")
+                        .WithMany()
+                        .HasForeignKey("ChannelId")
+                        .OnDelete(DeleteBehavior.Cascade);
+
+                    b.Navigation("Channel");
+                });
+
+            modelBuilder.Entity("NAR.Server.Data.CampagneSpot", b =>
+                {
+                    b.HasOne("NAR.Server.Data.MediaAsset", "Asset")
+                        .WithMany()
+                        .HasForeignKey("AssetId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("NAR.Server.Data.Campagne", "Campagne")
+                        .WithMany("Spots")
+                        .HasForeignKey("CampagneId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Asset");
+
+                    b.Navigation("Campagne");
+                });
+
             modelBuilder.Entity("NAR.Server.Data.Channel", b =>
                 {
                     b.HasOne("NAR.Server.Data.MediaAsset", "FillerAsset")
@@ -817,6 +983,11 @@ namespace NAR.Server.Data.Migrations
                     b.Navigation("Asset");
 
                     b.Navigation("ProgrammeType");
+                });
+
+            modelBuilder.Entity("NAR.Server.Data.Campagne", b =>
+                {
+                    b.Navigation("Spots");
                 });
 
             modelBuilder.Entity("NAR.Server.Data.Channel", b =>

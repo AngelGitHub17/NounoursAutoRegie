@@ -15,7 +15,7 @@ public sealed class AsRunLog(string directory, string channelName, ILogger logge
     };
 
     public void Write(string evt, long frame, string timecode, string? id = null, string? title = null,
-        long? framesPlayed = null, string? detail = null)
+        long? framesPlayed = null, string? detail = null, string? @ref = null)
     {
         var now = DateTimeOffset.Now;
         var line = JsonSerializer.Serialize(new
@@ -28,6 +28,7 @@ public sealed class AsRunLog(string directory, string channelName, ILogger logge
             title,
             framesPlayed,
             detail,
+            @ref,
         }, Options);
         try
         {

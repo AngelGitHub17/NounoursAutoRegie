@@ -172,7 +172,7 @@ public sealed class PlayoutEngine(
                 lastIncident = $"{DateTimeOffset.Now:HH:mm:ss} « {currentItem.Title} » : {current.Failure}";
                 asRun.Write("error", frame, rate.ToTimecode(frame), currentItem.Id, currentItem.Title, current.Delivered, current.Failure);
             }
-            asRun.Write(evt, frame, rate.ToTimecode(frame), currentItem.Id, currentItem.Title, current.Delivered);
+            asRun.Write(evt, frame, rate.ToTimecode(frame), currentItem.Id, currentItem.Title, current.Delivered, @ref: currentItem.Ref);
             Dispose(current);
             current = null;
             currentItem = null;
@@ -204,6 +204,8 @@ public sealed class PlayoutEngine(
                 if (it.FixedStartFrame is { } fs && fs > t) t = fs;
                 if (it.DurationFrames > 0 && it.Programme)
                 {
+                    // Le même programme qui reprend après une coupure pub n'est pas « à suivre ».
+                    if (it.Path == currentItem.Path && it.InFrames > currentItem.InFrames) break;
                     nextTitle = it.Title;
                     nextStart = epoch + rate.TimeFromFrames(t);
                     break;
@@ -344,7 +346,7 @@ public sealed class PlayoutEngine(
                             underrun = 0;
                             fallbackAnnounced = false;
                             asRun.Write("start", frame, rate.ToTimecode(frame), item.Id, item.Title,
-                                detail: decision.OffsetFrames > 0 ? $"pris en cours (+{rate.ToTimecode(decision.OffsetFrames)})" : null);
+                                detail: decision.OffsetFrames > 0 ? $"pris en cours (+{rate.ToTimecode(decision.OffsetFrames)})" : null, @ref: item.Ref);
                             _logger.LogInformation("{Tc} ▶ « {Title} »{Offset}", rate.ToTimecode(frame), item.Title,
                                 decision.OffsetFrames > 0 ? $" (pris à +{rate.ToTimecode(decision.OffsetFrames)})" : "");
 
@@ -645,7 +647,8 @@ public sealed class PlayoutEngine(
                 GainDb: it.GainDb,
                 Overlay: it.Overlay,
                 Programme: it.Programme,
-                Rating: it.Rating));
+                Rating: it.Rating,
+                Ref: it.Ref));
         }
         return new PlayoutPlan(config.Revision, list, byId, config.Playlist.Loop, fillerPath, fillerProbe, config);
     }

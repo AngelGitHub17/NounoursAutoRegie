@@ -202,6 +202,9 @@ public sealed class PlaylistConfig
 public sealed class ItemConfig
 {
     public string? Id { get; set; }
+
+    /// <summary>Référence libre recopiée dans le journal de diffusion (média, campagne) : sert aux bilans.</summary>
+    public string? Ref { get; set; }
     public string Title { get; set; } = "";
     public string Path { get; set; } = "";
 

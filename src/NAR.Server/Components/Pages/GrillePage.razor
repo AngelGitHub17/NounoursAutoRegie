@@ -197,6 +197,31 @@
                     }
                 </div>
 
+                <div class="panel" style="margin-bottom:16px">
+                    <h2 style="margin-top:0">Coupures pub</h2>
+                    <label class="check"><input type="checkbox" @bind="_channel.CoupuresActives" /> Couper les longs programmes par de la pub</label>
+                    @if (_channel.CoupuresActives)
+                    {
+                        <label class="field" style="margin-top:8px"><span>Fréquence</span>
+                            <select @bind="_channel.CoupureToutesMinutes">
+                                <option value="0">Une seule, au milieu</option>
+                                @foreach (var m in new[] { 20, 30, 45, 60 }) { <option value="@m">Toutes les @m min environ</option> }
+                            </select>
+                        </label>
+                        <label class="field" style="margin-top:8px"><span>Durée de chaque coupure</span>
+                            <select @bind="_channel.CoupurePubSeconds">
+                                @foreach (var sec in new[] { 30, 60, 90, 120, 180, 240, 300, 360 }) { <option value="@sec">@Fmt.Duration(TimeSpan.FromSeconds(sec))</option> }
+                            </select>
+                        </label>
+                        <label class="field" style="margin-top:8px"><span>Seulement si le programme dure au moins</span>
+                            <select @bind="_channel.CoupureProgrammeMinMinutes">
+                                @foreach (var m in new[] { 20, 40, 60, 80 }) { <option value="@m">@m min</option> }
+                            </select>
+                        </label>
+                        <p class="small muted" style="margin:6px 0 0">La régie cherche un noir ou un silence du film près du moment prévu, pour ne pas couper une phrase. Les jingles d'entrée et de sortie pub choisis dans « Enchaînement » encadrent aussi ces coupures.</p>
+                    }
+                </div>
+
                 <div class="panel">
                     <h2 style="margin-top:0">Réglages</h2>
                     <label class="check"><input type="checkbox" @bind="_channel.GrilleActive" /> Programmation automatique</label>
@@ -339,6 +364,11 @@ else if (_loaded)
                 _ => TimeSpan.Zero,
             };
         }
+        if (_channel is { CoupuresActives: true } cut)
+        {
+            var breaks = NAR.Core.Scheduling.BreakPlanner.Targets(total, TimeSpan.FromMinutes(cut.CoupureToutesMinutes), TimeSpan.FromMinutes(cut.CoupureProgrammeMinMinutes)).Count;
+            total += TimeSpan.FromSeconds(breaks * cut.CoupurePubSeconds);
+        }
         if (_channel is { EnchainementActif: true } ch)
         {
             if (type.Blocs.All(b => b.Type != BlocType.EcranPub)) total += TimeSpan.FromSeconds(ch.EnchainementPubSeconds + (ch.EnchainementPubSeconds > 0 ? 10 : 0));
@@ -479,6 +509,10 @@ else if (_loaded)
         channel.GrilleHorizonJours = Math.Clamp(_channel.GrilleHorizonJours, 1, 7);
         channel.RemplissageKinds = string.Join(",", _fill);
         channel.EnchainementActif = _channel.EnchainementActif;
+        channel.CoupuresActives = _channel.CoupuresActives;
+        channel.CoupureToutesMinutes = _channel.CoupureToutesMinutes;
+        channel.CoupurePubSeconds = _channel.CoupurePubSeconds;
+        channel.CoupureProgrammeMinMinutes = _channel.CoupureProgrammeMinMinutes;
         channel.JinglePubDebutId = _channel.JinglePubDebutId;
         channel.EnchainementPubSeconds = _channel.EnchainementPubSeconds;
         channel.JinglePubFinId = _channel.JinglePubFinId;

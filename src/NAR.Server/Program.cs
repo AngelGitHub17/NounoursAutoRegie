@@ -105,6 +105,8 @@ builder.Services.AddSingleton<Diffusion>();
 builder.Services.AddSingleton<ProgrammeTypes>();
 builder.Services.AddSingleton<Grille>();
 builder.Services.AddHostedService<GrilleWorker>();
+builder.Services.AddHostedService<CoupureWorker>();
+builder.Services.AddHostedService<PassageWorker>();
 builder.Services.AddSingleton<EngineSupervisor>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<EngineSupervisor>());
 builder.Services.AddSingleton<EngineMonitor>();
@@ -181,6 +183,7 @@ app.MapJellyfinRelay();
 app.MapAtelierFiles();
 app.MapAccountEndpoints();
 app.MapDiffusion();
+app.MapPublicite();
 
 app.MapRazorComponents<App>().AddInteractiveServerRenderMode();
 

@@ -71,6 +71,7 @@ public sealed class EngineConfigBuilder(IDbContextFactory<NarDbContext> dbFactor
                     .Select(e => new ItemConfig
                     {
                         Id = e.Key,
+                        Ref = e.CampagneId is { } campagne ? $"{e.AssetId}|{campagne}" : e.AssetId.ToString(CultureInfo.InvariantCulture),
                         Title = e.DisplayTitle,
                         Path = smb.Playable(e.Asset!),
                         In = e.InPoint is { } i && i > TimeSpan.Zero ? i.ToString("c", CultureInfo.InvariantCulture) : null,

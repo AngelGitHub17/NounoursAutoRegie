@@ -16,6 +16,8 @@ public class NarDbContext(DbContextOptions<NarDbContext> options) : DbContext(op
     public DbSet<ProgrammeTypeBloc> ProgrammeTypeBlocs => Set<ProgrammeTypeBloc>();
     public DbSet<SeriesProgress> SeriesProgress => Set<SeriesProgress>();
     public DbSet<GrilleCase> GrilleCases => Set<GrilleCase>();
+    public DbSet<Campagne> Campagnes => Set<Campagne>();
+    public DbSet<PassagePub> PassagesPub => Set<PassagePub>();
 
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -52,6 +54,18 @@ public class NarDbContext(DbContextOptions<NarDbContext> options) : DbContext(op
             e.HasOne(x => x.Asset).WithMany().HasForeignKey(x => x.AssetId).OnDelete(DeleteBehavior.SetNull);
         });
         b.Entity<PlaylistEntry>(e => e.HasIndex(x => x.GroupKey));
+        b.Entity<Campagne>(e =>
+        {
+            e.HasOne(x => x.Channel).WithMany().HasForeignKey(x => x.ChannelId).OnDelete(DeleteBehavior.Cascade);
+            e.HasMany(x => x.Spots).WithOne(x => x.Campagne!).HasForeignKey(x => x.CampagneId).OnDelete(DeleteBehavior.Cascade);
+        });
+        b.Entity<CampagneSpot>(e => e.HasOne(x => x.Asset).WithMany().HasForeignKey(x => x.AssetId).OnDelete(DeleteBehavior.Cascade));
+        b.Entity<PassagePub>(e =>
+        {
+            e.HasIndex(x => new { x.ChannelId, x.AtMs, x.AssetId }).IsUnique();
+            e.HasIndex(x => x.AtMs);
+            e.Ignore(x => x.At);
+        });
         b.Entity<SeriesProgress>(e => e.HasIndex(x => new { x.ChannelId, x.SeriesName }).IsUnique());
     }
 }
