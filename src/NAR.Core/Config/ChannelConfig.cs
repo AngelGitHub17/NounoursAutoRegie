@@ -30,6 +30,9 @@ public sealed class ChannelConfig
     /// <summary>Bouche-trou diffusé en boucle quand rien n'est prévu (sinon : mire).</summary>
     public string? Filler { get; set; }
 
+    /// <summary>Logo et horloge par-dessus le bouche-trou (faux pour un écran de l\'atelier, qui porte déjà le logo).</summary>
+    public bool FillerOverlay { get; set; } = true;
+
     public string AsRunDirectory { get; set; } = "asrun";
 
     /// <summary>Habillage incrusté sur l'antenne (logo, horloge, « À suivre », signalétique). Rechargé à chaud.</summary>

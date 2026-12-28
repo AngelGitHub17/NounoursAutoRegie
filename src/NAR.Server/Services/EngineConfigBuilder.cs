@@ -52,6 +52,7 @@ public sealed class EngineConfigBuilder(IDbContextFactory<NarDbContext> dbFactor
             FfprobePath = o.FfprobePath,
             PreloadSeconds = channel.PreloadSeconds,
             Filler = channel.FillerAsset is { Status: AssetStatus.Pret } filler ? smb.Playable(filler) : null,
+            FillerOverlay = channel.FillerAsset is null || Path.GetDirectoryName(channel.FillerAsset.Path) != Path.Combine(o.ResolvedDataDirectory, "atelier", "creations"),
             AsRunDirectory = Path.Combine(dir, "asrun"),
             Overlays = Overlays(channel, dir),
             Live = new LiveConfig

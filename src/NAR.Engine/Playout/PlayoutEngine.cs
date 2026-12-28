@@ -186,7 +186,7 @@ public sealed class PlayoutEngine(
             if (apologyShown)
                 return new OverlayContext(wall, OnAir: false, Overlay: false, IsProgramme: false, Rating: null, 0, 0, null, null);
             if (currentItem is null)
-                return new OverlayContext(wall, OnAir: state == AntennaState.Filler, Overlay: state == AntennaState.Filler,
+                return new OverlayContext(wall, OnAir: state == AntennaState.Filler, Overlay: state == AntennaState.Filler && plan.Config.FillerOverlay,
                     IsProgramme: false, Rating: null, ElapsedSeconds: 10, RemainingSeconds: 10, null, null);
 
             // Fin effective : la fin naturelle, ou la coupure par un élément à horaire fixe.
