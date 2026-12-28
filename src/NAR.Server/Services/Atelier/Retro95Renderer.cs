@@ -15,6 +15,10 @@ public enum AtelierKind
     Generique,
     /// <summary>Bande-annonce : extraits d'un programme dans la mosaïque.</summary>
     BandeAnnonce,
+    /// <summary>Jingle d'entrée ou de sortie de pub.</summary>
+    Pub,
+    /// <summary>Écran d'attente, joué en boucle quand rien n'est prévu.</summary>
+    Attente,
 }
 
 /// <summary>Tout ce qu'il faut pour fabriquer une vidéo d'habillage.</summary>
@@ -35,7 +39,8 @@ public sealed record AtelierJob(
     string? SourcePath,
     double[] ExtractStarts,
     int Seed,
-    string OutputPath);
+    string OutputPath,
+    string? ChannelName = null);
 
 /// <summary>
 /// Moteur de rendu « Rétro 95 » : une mosaïque de rectangles de couleur, séparés par de fins
@@ -57,6 +62,9 @@ public sealed class Retro95Renderer(Microsoft.Extensions.Options.IOptions<NarOpt
         var path = Path.Combine(FontDir, file);
         return File.Exists(path) ? SKTypeface.FromFile(path) : SKTypeface.FromFamilyName("sans-serif", weight, SKFontStyleWidth.Condensed, slant);
     }
+
+    /// <summary>La police sait-elle écrire ce texte (au moins une lettre) ?</summary>
+    public static bool CanWrite(string text) => text.Any(c => char.IsLetterOrDigit(c) && TitleFace.Value.GetGlyph(char.ToUpperInvariant(c)) != 0);
 
     public async Task RenderAsync(AtelierJob job, IProgress<double>? progress, CancellationToken ct)
     {
@@ -82,23 +90,32 @@ public sealed class Retro95Renderer(Microsoft.Extensions.Options.IOptions<NarOpt
 
         try
         {
-            for (var f = 0; f < totalFrames; f++)
+            await ArrierePlan.RunAsync(() =>
             {
-                ct.ThrowIfCancellationRequested();
-                var t = rate.TimeFromFrames(f).TotalSeconds;
-                SKBitmap? video = null;
-                if (extracts is not null && scene.ExtractIndexAt(t) is var (index, startedAt) && index >= 0)
-                    video = extracts.FrameAt(index, t - startedAt);
-                scene.Draw(canvas, t, video);
-                canvas.Flush();
-                System.Runtime.InteropServices.Marshal.Copy(bitmap.GetPixels(), frameBuffer, 0, frameBuffer.Length);
-                await stdin.WriteAsync(frameBuffer, ct);
-                if (f % 25 == 0) progress?.Report((double)f / totalFrames);
-            }
+                for (var f = 0; f < totalFrames; f++)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    var t = rate.TimeFromFrames(f).TotalSeconds;
+                    SKBitmap? video = null;
+                    if (extracts is not null && scene.ExtractIndexAt(t) is var (index, startedAt) && index >= 0)
+                        video = extracts.FrameAt(index, t - startedAt);
+                    scene.Draw(canvas, t, video);
+                    canvas.Flush();
+                    System.Runtime.InteropServices.Marshal.Copy(bitmap.GetPixels(), frameBuffer, 0, frameBuffer.Length);
+                    stdin.Write(frameBuffer);
+                    if (f % 25 == 0) progress?.Report((double)f / totalFrames);
+                }
+            });
             stdin.Close();
             await encoder.WaitForExitAsync(ct);
             if (encoder.ExitCode != 0) throw new InvalidOperationException($"Encodage impossible : {(await stderr).Trim().Split('\n').LastOrDefault()}");
-            progress?.Report(1);
+            if (new FileInfo(job.OutputPath) is not { Exists: true, Length: > 0 }) throw new InvalidOperationException("La vidéo n'a pas été écrite (disque plein ?).");
+        }
+        catch (IOException)
+        {
+            // FFmpeg s'est arrêté avant la fin : son message vaut mieux que « tuyau cassé ».
+            await encoder.WaitForExitAsync(ct);
+            throw new InvalidOperationException($"Encodage impossible : {(await stderr).Trim().Split('\n').LastOrDefault()}");
         }
         catch
         {
@@ -133,7 +150,7 @@ public sealed class Retro95Renderer(Microsoft.Extensions.Options.IOptions<NarOpt
             "-c:a", "aac", "-b:a", "192k", "-ac", "2", "-movflags", "+faststart", job.OutputPath]);
         foreach (var a in args) psi.ArgumentList.Add(a);
         var process = Process.Start(psi) ?? throw new InvalidOperationException("FFmpeg n'a pas démarré");
-        try { process.PriorityClass = ProcessPriorityClass.BelowNormal; } catch { }
+        try { process.PriorityClass = ProcessPriorityClass.Idle; } catch { }
         logger.LogDebug("Rendu {Kind} → {Output}", job.Kind, job.OutputPath);
         return process;
     }
@@ -194,7 +211,7 @@ public sealed class Retro95Renderer(Microsoft.Extensions.Options.IOptions<NarOpt
             _subtitleAt = BeatAfter(_titleAt + _period * 1.5, strong: false);
             _logoAt = job.Kind == AtelierKind.Ident ? BeatAfter(d * 0.08, strong: false) : BeatAfter(Math.Max(d - Math.Max(1.6, _period * 3), d * 0.55), strong: false);
 
-            if (job.Kind == AtelierKind.Jingle)
+            if (job.Kind is AtelierKind.Jingle or AtelierKind.Pub)
             {
                 // Jingle : le titre arrive vers la fin, selon la façon dont le son se termine.
                 //  - fin qui résonne : le titre tombe sur le dernier coup et reste pendant la résonance ;
@@ -221,6 +238,13 @@ public sealed class Retro95Renderer(Microsoft.Extensions.Options.IOptions<NarOpt
                 var left = d - _titleAt;
                 _subtitleAt = left > _period * 2 + 0.6 ? _titleAt + _period : _titleAt + Math.Min(0.25, left / 4);
                 _logoAt = Math.Min(Math.Max(_titleAt + _period * 2, _logoAt), Math.Max(d - 0.7, _titleAt));
+                if (job.Kind == AtelierKind.Pub) _logoAt = _titleAt + Math.Min(_period, 0.5);
+            }
+
+            if (job.Kind == AtelierKind.Attente)
+            {
+                // En boucle : le message et le logo restent là en permanence, seule la mosaïque bouge.
+                _titleAt = _subtitleAt = _logoAt = -5;
             }
 
             if (job.Kind == AtelierKind.BandeAnnonce)
@@ -445,10 +469,10 @@ public sealed class Retro95Renderer(Microsoft.Extensions.Options.IOptions<NarOpt
         // --- Étiquette, titre, horaire, logo --------------------------------------------
         private void DrawOverlays(SKCanvas canvas, double t)
         {
-            var title = (_job.Title ?? "").Trim().ToUpperInvariant();
-            var subtitle = _job.Subtitle?.Trim().ToUpperInvariant();
-            var label = _job.Label?.Trim().ToUpperInvariant();
-            var big = _job.Kind is AtelierKind.Generique;
+            var title = Drawable(TitleFace.Value, _job.Title);
+            var subtitle = Drawable(BlockFace.Value, _job.Subtitle);
+            var label = Drawable(LabelFace.Value, _job.Label);
+            var big = _job.Kind is AtelierKind.Generique or AtelierKind.Pub;
 
             // Étiquette (CINÉMA, SÉRIE…) en haut à gauche.
             var labelGone = _job.Kind == AtelierKind.BandeAnnonce && t >= _windowCloseAt;
@@ -475,42 +499,48 @@ public sealed class Retro95Renderer(Microsoft.Extensions.Options.IOptions<NarOpt
             // Bandeau titre noir, capitales italiques, qui glisse depuis la gauche.
             if (!string.IsNullOrEmpty(title) && t >= _titleAt && (_job.Kind != AtelierKind.Ident))
             {
-                var slide = Ease(Math.Clamp((t - _titleAt) / 0.2, 0, 1));
                 var size = _h * (big ? 0.12f : 0.095f);
                 using var text = TextPaint(TitleFace.Value, size, Palettes.Blanc);
-                // Titre trop long : on réduit la taille pour tenir dans la largeur.
-                var maxWidth = _inner.Width * 0.82f;
-                var measured = text.MeasureText(title);
-                if (measured > maxWidth - size)
-                {
-                    text.TextSize = size * (maxWidth - size) / measured;
-                    measured = text.MeasureText(title);
-                }
-                var pad = size * 0.45f;
+                // Titre long : sur deux ou trois bandeaux plutôt que minuscule sur un seul.
+                _titleLayout ??= NAR.Core.Text.TextLayout.Fit(title, _inner.Width * 0.82f - size * 0.9f, s => text.MeasureText(s));
+                var (lines, scale) = _titleLayout.Value;
+                text.TextSize = size * (float)scale;
+                var pad = text.TextSize * 0.45f;
                 var height = text.TextSize * 1.32f;
+                var step = height + _gap * 1.6f;
                 var x = _inner.Left + _inner.Width * 0.06f;
-                var y = _job.Kind == AtelierKind.BandeAnnonce ? _inner.Top + _inner.Height * 0.38f : _inner.Top + _inner.Height * (big ? 0.38f : 0.42f);
-                var full = measured + pad * 2;
-                var rect = new SKRect(x, y, x + full * (float)slide, y + height);
+                var y = _inner.Top + _inner.Height * (big || _job.Kind == AtelierKind.BandeAnnonce ? 0.38f : 0.42f) - (lines.Length - 1) * step / 2;
                 using var bg = new SKPaint { Color = Palettes.Noir, Style = SKPaintStyle.Fill };
                 using var liseré = new SKPaint { Color = _job.Palette.Frame, Style = SKPaintStyle.Fill };
-                canvas.DrawRect(Inset(rect, -_gap), liseré);
-                canvas.DrawRect(rect, bg);
-                canvas.Save();
-                canvas.ClipRect(rect);
-                canvas.DrawText(title, x + pad, y + height * 0.76f, text);
-                canvas.Restore();
+                var bottom = y;
+                for (var i = 0; i < lines.Length; i++)
+                {
+                    // Les bandeaux arrivent l'un après l'autre, tous posés en un quart de seconde.
+                    var slide = Ease(Math.Clamp((t - _titleAt - i * 0.06) / 0.2, 0, 1));
+                    if (slide <= 0) break;
+                    var top = y + i * step;
+                    var rect = new SKRect(x, top, x + (text.MeasureText(lines[i]) + pad * 2) * (float)slide, top + height);
+                    canvas.DrawRect(Inset(rect, -_gap), liseré);
+                    canvas.DrawRect(rect, bg);
+                    canvas.Save();
+                    canvas.ClipRect(rect);
+                    canvas.DrawText(lines[i], x + pad, top + height * 0.76f, text);
+                    canvas.Restore();
+                    bottom = rect.Bottom;
+                }
 
-                // Bloc d'horaire (CE SOIR · 20H50) sous le titre.
+                // Bloc d'horaire (CE SOIR · 20H50) sous le titre, réduit s'il est long : il ne touche jamais le logo.
                 if (!string.IsNullOrEmpty(subtitle) && t >= _subtitleAt)
                 {
                     var pop = Ease(Math.Clamp((t - _subtitleAt) / 0.15, 0, 1));
                     using var subText = TextPaint(BlockFace.Value, _h * 0.06f, _job.Palette.LabelText);
-                    var subPad = _h * 0.022f;
+                    var k = Math.Min(1f, _inner.Width * 0.62f / Math.Max(1, subText.MeasureText(subtitle)));
+                    subText.TextSize *= k;
+                    var subPad = _h * 0.022f * k;
                     var subW = subText.MeasureText(subtitle) + subPad * 2;
-                    var subH = _h * 0.085f;
+                    var subH = _h * 0.085f * k;
                     var sx = x + pad * 0.6f;
-                    var sy = rect.Bottom + _gap * 1.5f;
+                    var sy = bottom + _gap * 1.5f;
                     var subRect = new SKRect(sx, sy, sx + subW, sy + subH * (float)pop);
                     using var subBg = new SKPaint { Color = _job.Palette.Label, Style = SKPaintStyle.Fill };
                     using var subEdge = new SKPaint { Color = Palettes.Noir, Style = SKPaintStyle.Fill };
@@ -558,15 +588,27 @@ public sealed class Retro95Renderer(Microsoft.Extensions.Options.IOptions<NarOpt
                 }
                 else if (_logo is null && grow > 0.6)
                 {
-                    // Pas de logo envoyé : le nom de l'étiquette ou « MA CHAÎNE ».
+                    // Pas de logo envoyé : le nom de la chaîne.
                     using var text = TextPaint(TitleFace.Value, target.Height * 0.3f, _job.LogoOnBlack ? Palettes.Blanc : Palettes.Noir);
-                    const string name = "MA CHAÎNE";
-                    var tw = text.MeasureText(name);
-                    if (tw > target.Width * 0.85f) text.TextSize *= target.Width * 0.85f / tw;
-                    tw = text.MeasureText(name);
-                    canvas.DrawText(name, target.MidX - tw / 2, target.MidY + text.TextSize * 0.35f, text);
+                    var name = Drawable(TitleFace.Value, _job.ChannelName) is { Length: > 0 } n ? n : "MA CHAÎNE";
+                    var (rows, k) = NAR.Core.Text.TextLayout.Fit(name, target.Width * 0.85f, v => text.MeasureText(v), lineShrink: 0.9);
+                    text.TextSize *= (float)k;
+                    var line = text.TextSize * 1.02f;
+                    for (var i = 0; i < rows.Length; i++)
+                        canvas.DrawText(rows[i], target.MidX - text.MeasureText(rows[i]) / 2, target.MidY + text.TextSize * 0.35f + (i - (rows.Length - 1) / 2f) * line, text);
                 }
             }
+        }
+
+        private (string[] Lines, double Scale)? _titleLayout;
+
+        /// <summary>Majuscules, sans les caractères absents de la police (émojis…), qui s'afficheraient en carrés vides.</summary>
+        private static string Drawable(SKTypeface face, string? text)
+        {
+            var sb = new System.Text.StringBuilder();
+            foreach (var rune in (text ?? "").Trim().ToUpperInvariant().EnumerateRunes())
+                if (rune.Value == ' ' || face.GetGlyph(rune.Value) != 0) sb.Append(rune.ToString());
+            return string.Join(' ', sb.ToString().Split(' ', StringSplitOptions.RemoveEmptyEntries));
         }
 
         private static SKPaint TextPaint(SKTypeface face, float size, SKColor color) =>
@@ -614,6 +656,7 @@ public sealed class Retro95Renderer(Microsoft.Extensions.Options.IOptions<NarOpt
                          })
                     psi.ArgumentList.Add(a);
                 _process = Process.Start(psi);
+                try { if (_process is not null) _process.PriorityClass = ProcessPriorityClass.Idle; } catch { }
                 _ = _process?.StandardError.ReadToEndAsync();
                 _frame ??= new SKBitmap(new SKImageInfo(_w, _h, SKColorType.Rgba8888, SKAlphaType.Unpremul));
             }

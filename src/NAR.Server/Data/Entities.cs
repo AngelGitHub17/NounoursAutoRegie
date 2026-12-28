@@ -100,6 +100,16 @@ public class Channel
     public int? JinglePubFinId { get; set; }
     public bool EnchainementJingleProgramme { get; set; } = true;
 
+    // Habillage fabriqué par la régie elle-même.
+    /// <summary>L'atelier fabrique le jingle de chaque programme de la grille qui n'en a pas.</summary>
+    public bool HabillageAuto { get; set; }
+    [MaxLength(32)] public string HabillagePalette { get; set; } = "retro95";
+    /// <summary>Son des jingles automatiques ; vide = son fourni.</summary>
+    public int? HabillageSonId { get; set; }
+    public bool HabillageLogoNoir { get; set; }
+    /// <summary>Identité de chaîne, jouée avant les cases quand il n'y a pas d'écran pub.</summary>
+    public int? IdentId { get; set; }
+
     // Coupures pub à l'intérieur des longs programmes.
     public bool CoupuresActives { get; set; }
     /// <summary>Une coupure toutes les N minutes environ ; 0 = une seule, au milieu.</summary>
@@ -305,6 +315,8 @@ public class AtelierSound
 
     /// <summary>Analyse complète (temps, forces, attaques, énergie) en JSON.</summary>
     public string AnalysisJson { get; set; } = "";
+    /// <summary>Son livré avec la régie (« jingle », « pub-debut »…) ; vide = envoyé par l'utilisateur.</summary>
+    [MaxLength(32)] public string? Fourni { get; set; }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
 }
 
@@ -324,6 +336,10 @@ public class AtelierCreation
     public double? DurationSeconds { get; set; }
     public int? SourceAssetId { get; set; }
     [MaxLength(300)] public string? ExtractStarts { get; set; }
+    /// <summary>Place dans l'habillage de la chaîne (« ident », « pub-debut »…) : attribuée dès que la vidéo est prête.</summary>
+    [MaxLength(32)] public string? Role { get; set; }
+    /// <summary>Jingle fabriqué par la régie pour un programme de la grille.</summary>
+    public bool Automatique { get; set; }
     public int Seed { get; set; }
 
     public CreationStatus Status { get; set; } = CreationStatus.EnAttente;

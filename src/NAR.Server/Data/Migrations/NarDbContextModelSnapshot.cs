@@ -66,6 +66,9 @@ namespace NAR.Server.Data.Migrations
                     b.Property<int?>("AssetId")
                         .HasColumnType("INTEGER");
 
+                    b.Property<bool>("Automatique")
+                        .HasColumnType("INTEGER");
+
                     b.Property<int?>("ChannelId")
                         .HasColumnType("INTEGER");
 
@@ -107,6 +110,10 @@ namespace NAR.Server.Data.Migrations
 
                     b.Property<double>("Progress")
                         .HasColumnType("REAL");
+
+                    b.Property<string>("Role")
+                        .HasMaxLength(32)
+                        .HasColumnType("TEXT");
 
                     b.Property<int>("Seed")
                         .HasColumnType("INTEGER");
@@ -161,6 +168,10 @@ namespace NAR.Server.Data.Migrations
                     b.Property<string>("FileName")
                         .IsRequired()
                         .HasMaxLength(200)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Fourni")
+                        .HasMaxLength(32)
                         .HasColumnType("TEXT");
 
                     b.Property<string>("Name")
@@ -303,10 +314,27 @@ namespace NAR.Server.Data.Migrations
                     b.Property<int>("GrilleHorizonJours")
                         .HasColumnType("INTEGER");
 
+                    b.Property<bool>("HabillageAuto")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("HabillageLogoNoir")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("HabillagePalette")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("HabillageSonId")
+                        .HasColumnType("INTEGER");
+
                     b.Property<bool>("HasLogo")
                         .HasColumnType("INTEGER");
 
                     b.Property<int>("Height")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("IdentId")
                         .HasColumnType("INTEGER");
 
                     b.Property<int?>("JinglePubDebutId")

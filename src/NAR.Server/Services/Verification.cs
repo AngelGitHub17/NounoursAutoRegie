@@ -104,12 +104,15 @@ public sealed class Verification(
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         var ids = await db.Channels.Where(c => c.Enabled).Select(c => c.Id).ToListAsync(ct);
+        // Un jingle encore en fabrication n'a pas de fichier : ce n'est pas une panne.
+        var making = (await db.AtelierCreations.AsNoTracking().Where(c => c.AssetId != null && (c.Status == CreationStatus.EnAttente || c.Status == CreationStatus.EnCours))
+            .Select(c => c.AssetId!.Value).ToListAsync(ct)).ToHashSet();
         var views = new List<ChannelView>();
         var now = DateTimeOffset.Now;
         foreach (var id in ids)
             if (await schedule.UpcomingAsync(id, Horizon * 2, ct, withBroken: true) is { } u)
                 views.Add(new ChannelView(id, u.Channel.Name, u.Channel.Loop, 
-                    u.Items.Where(i => i.End > now && i.Start < now + Horizon).ToList(), u.Items.FirstOrDefault(i => i.Start >= now + Horizon)?.Start, now));
+                    u.Items.Where(i => i.End > now && i.Start < now + Horizon && !(making.Contains(i.Entry.AssetId) && i.Start > now.AddMinutes(20))).ToList(), u.Items.FirstOrDefault(i => i.Start >= now + Horizon)?.Start, now));
         _views = views;
     }
 
@@ -319,7 +322,7 @@ public sealed class Verification(
         }
 
         // Le jingle « à suivre » du programme d'origine annoncerait le mauvais titre.
-        if (entry.GroupKey is not null && await ProgrammeTypes.FindCreationAsync(db, original, 0, ct) is { } jingle)
+        if (entry.GroupKey is not null && await ProgrammeTypes.FindCreationAsync(db, original, 0, ct, view.Id, withPending: true) is { } jingle)
             foreach (var j in entries.Where(e => e.GroupKey == entry.GroupKey && e.AssetId == jingle.Id && e.Position < entry.Position
                                                  && view.Items.Any(i => i.Entry.Key == e.Key && !i.OnAir && i.Start > DateTimeOffset.Now.AddSeconds(60))).ToList())
                 Remove(db, entries, j);

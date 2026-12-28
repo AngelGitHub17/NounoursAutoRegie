@@ -30,7 +30,7 @@ public sealed record GrilleReport(int Added, int Removed, int Purged, List<strin
 /// clips…) qui tient dans le temps disponible, le reste éventuel étant couvert par le bouche-trou.
 /// Les éléments passés sont retirés au fil de l'eau pour garder un conducteur léger.
 /// </summary>
-public sealed class Grille(IDbContextFactory<NarDbContext> dbFactory, ProgrammeTypes types, ILogger<Grille> logger)
+public sealed class Grille(IDbContextFactory<NarDbContext> dbFactory, ProgrammeTypes types, Atelier.AtelierService atelier, ILogger<Grille> logger)
 {
     private static readonly string[] JourCourt = ["Lun", "Mar", "Mer", "Jeu", "Ven", "Sam", "Dim"];
     /// <summary>Une seule écriture automatique du conducteur à la fois (grille, remplacements).</summary>
@@ -235,11 +235,14 @@ public sealed class Grille(IDbContextFactory<NarDbContext> dbFactory, ProgrammeT
             var batch = filler.Select(a => new PlaylistEntry { ChannelId = channelId, AssetId = a.Id, GroupKey = key, Remplissage = true }).ToList();
             // Heures prévues recalculées sur le départ réel (une case « à la suite » a pu se décaler).
             var cursor = start - transitionDuration;
+            // L'enchaînement a aussi son heure : s'il reste un trou, l'attente passe avant les pubs, jamais entre le jingle et le programme.
+            var leadIn = transition.Count > 0;
             foreach (var (item, first) in transition.Select(i => (i, false)).Concat(expansion.Items.Select((i, n) => (i, n == 0))))
             {
                 var entry = item.ToEntry(channelId, key);
                 if (entry.PrevuLe is not null || entry.CoupureAuto) entry.PrevuLe = cursor;
                 if (first) (entry.StartMode, entry.FixedStart) = (StartMode.HeureFixe, start);
+                else if (leadIn) (entry.StartMode, entry.FixedStart, leadIn) = (StartMode.HeureFixe, cursor, false);
                 batch.Add(entry);
                 cursor += item.Duration;
             }
@@ -281,7 +284,7 @@ public sealed class Grille(IDbContextFactory<NarDbContext> dbFactory, ProgrammeT
     /// Enchaînement avant une case : jingle d'entrée pub → spots (durée voulue) → jingle de sortie pub →
     /// jingle Rétro 95 du programme. Les parties que le programme type contient déjà ne sont pas doublées.
     /// </summary>
-    public static async Task<List<PlannedItem>> TransitionAsync(NarDbContext db, Channel channel, ProgrammeType type, Expansion expansion,
+    private async Task<List<PlannedItem>> TransitionAsync(NarDbContext db, Channel channel, ProgrammeType type, Expansion expansion,
         AdSession ads, DateTimeOffset programmeStart, CancellationToken ct)
     {
         var list = new List<PlannedItem>();
@@ -289,12 +292,16 @@ public sealed class Grille(IDbContextFactory<NarDbContext> dbFactory, ProgrammeT
 
         if (channel.EnchainementPubSeconds > 0 && type.Blocs.All(b => b.Type != BlocType.EcranPub))
             list.AddRange(ads.Ecran(channel.EnchainementPubSeconds, programmeStart.AddSeconds(-channel.EnchainementPubSeconds), "Pub", jingles: true));
+        // Pas de pub avant cette case : l'identité de la chaîne fait la transition.
+        if (list.Count == 0 && type.Blocs.All(b => b.Type != BlocType.EcranPub) && channel.IdentId is { } ident
+            && await db.MediaAssets.AsNoTracking().FirstOrDefaultAsync(a => a.Id == ident && a.Status == AssetStatus.Pret, ct) is { } identAsset)
+            list.Add(PlannedItem.Of(identAsset, "Identité"));
 
         if (channel.EnchainementJingleProgramme && !type.Blocs.Any(b => b.Type == BlocType.HabillageDuProgramme && (b.AtelierKind ?? 0) == 0))
         {
             var programme = expansion.Items.FirstOrDefault(i => i.Kind is AssetKind.Programme or AssetKind.Film or AssetKind.Episode);
             var asset = programme is null ? null : await db.MediaAssets.AsNoTracking().FirstOrDefaultAsync(a => a.Id == programme.AssetId, ct);
-            if (asset is not null && await ProgrammeTypes.FindCreationAsync(db, asset, 0, ct) is { } jingle) list.Add(PlannedItem.Of(jingle, "Jingle"));
+            if (asset is not null && await atelier.JinglePourAsync(db, channel, asset, programmeStart, ct) is { } jingle) list.Add(PlannedItem.Of(jingle, "Jingle"));
         }
         return list;
     }

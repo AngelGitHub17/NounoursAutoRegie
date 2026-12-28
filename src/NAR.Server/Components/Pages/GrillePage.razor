@@ -193,6 +193,7 @@
                             </select>
                         </label>
                         <label class="check" style="margin-top:8px"><input type="checkbox" @bind="_channel.EnchainementJingleProgramme" /> Puis le jingle Rétro 95 du programme (atelier)</label>
+                        <label class="check" style="margin-top:8px"><input type="checkbox" @bind="_channel.HabillageAuto" disabled="@(!_channel.EnchainementJingleProgramme)" /> Le fabriquer tout seul s'il n'existe pas</label>
                         <p class="small muted" style="margin:6px 0 0">L'enchaînement passe juste avant l'heure de la case. Ce que le programme type contient déjà (écran pub, jingle) n'est pas doublé.</p>
                     }
                 </div>
@@ -517,6 +518,7 @@ else if (_loaded)
         channel.EnchainementPubSeconds = _channel.EnchainementPubSeconds;
         channel.JinglePubFinId = _channel.JinglePubFinId;
         channel.EnchainementJingleProgramme = _channel.EnchainementJingleProgramme;
+        channel.HabillageAuto = _channel.HabillageAuto;
         if (channel.GrilleActive) channel.Loop = false;
 
         var existing = await db.GrilleCases.Where(c => c.ChannelId == channel.Id).ToListAsync();

@@ -3,14 +3,57 @@
 @implements IDisposable
 @inject IDbContextFactory<NarDbContext> DbFactory
 @inject NAR.Server.Services.Atelier.AtelierService Workshop
+@inject EngineMonitor Monitor
 @using NAR.Server.Services.Atelier
 
 <PageTitle>Atelier d'habillage — NounoursAutoRegie</PageTitle>
 
 <h1>Atelier d'habillage</h1>
-<p class="lead">Rétro 95 : une mosaïque de rectangles de couleur qui se redécoupe sur les temps de votre musique. Envoyez un son, choisissez un titre : l'atelier fabrique le jingle, l'identité, le générique ou la bande-annonce, avec le logo de la chaîne.</p>
+<p class="lead">Rétro 95 : une mosaïque de rectangles de couleur qui se redécoupe sur les temps de votre musique. La régie peut fabriquer tout l'habillage d'une chaîne toute seule, ou vous le faites pièce par pièce avec vos sons.</p>
 
 @if (_message is not null) { <div class="alert @(_ok ? "ok" : "error")">@_message</div> }
+
+@if (CanEdit && _channels.Count > 0)
+{
+    <div class="panel" style="margin-bottom:20px">
+        <div class="row">
+            <div class="grow">
+                <h2 style="margin:0">Habillage complet en un clic</h2>
+                <p class="small muted" style="margin:4px 0 0">Identité de chaîne, entrée et sortie de pub, écran d'attente à la place de la mire, puis un jingle au titre de chaque programme de la grille, fabriqué à l'avance.</p>
+            </div>
+            <button class="btn primary" disabled="@_busy" @onclick="PackAsync">@(_packExists ? "Refaire l'habillage" : "Créer l'habillage")</button>
+        </div>
+        <div class="form-grid" style="margin-top:12px">
+            <label class="field"><span>Chaîne</span>
+                <select @bind="_packChannel" @bind:after="LoadPackAsync">
+                    @foreach (var c in _channels) { <option value="@c.Id">@c.Name@(c.HasLogo ? "" : " (sans logo)")</option> }
+                </select>
+            </label>
+            <label class="field"><span>Palette</span>
+                <select @bind="_packPalette">@foreach (var p in Palettes.All) { <option value="@p.Key">@p.Name</option> }</select>
+            </label>
+            <label class="check" style="align-self:end"><input type="checkbox" @bind="_packBlack" /> Logo sur fond noir</label>
+        </div>
+        <details style="margin-top:10px">
+            <summary class="small">Choisir les sons (sinon, ceux fournis avec la régie)</summary>
+            <div class="form-grid" style="margin-top:10px">
+                @foreach (var (role, name) in PackSounds)
+                {
+                    <label class="field"><span>@name</span>
+                        <select value="@_packSounds.GetValueOrDefault(role)" @onchange="e => _packSounds[role] = int.TryParse(e.Value?.ToString(), out var id) ? id : null">
+                            <option value="">Son fourni</option>
+                            @foreach (var s in _sounds.Where(s => s.Fourni is null)) { <option value="@s.Id">@s.Name — @Fmt.Duration(TimeSpan.FromSeconds(s.Duration))</option> }
+                        </select>
+                    </label>
+                }
+            </div>
+        </details>
+        @if (_channels.FirstOrDefault(c => c.Id == _packChannel) is { HasLogo: false } bare)
+        {
+            <p class="small" style="color:var(--warn);margin-bottom:0">Pas encore de logo : le nom « @bare.Name » sera écrit à la place. <a href="/chaines/@bare.Id">Ajouter un logo</a>, puis refaire l'habillage.</p>
+        }
+    </div>
+}
 
 <div class="layout-2" style="grid-template-columns:minmax(0,1fr) 380px">
     <div>
@@ -24,7 +67,7 @@
             <div class="panel">
                 <div class="form-grid">
                     <label class="field"><span>Type</span>
-                        <select @bind="_kind">
+                        <select @bind="_kind" @bind:after="SuggestSound">
                             @foreach (var k in Enum.GetValues<AtelierKind>()) { <option value="@k">@AtelierService.KindLabel(k)</option> }
                         </select>
                     </label>
@@ -50,18 +93,21 @@
                     @if (_kind != AtelierKind.Ident)
                     {
                         <label class="field"><span>Bloc d'horaire</span><input @bind="_subtitle" maxlength="80" placeholder="CE SOIR · 20H50" /></label>
+                        @if (HasLabel)
+                        {
                         <label class="field"><span>Étiquette</span>
                             <input @bind="_label" list="etiquettes" maxlength="30" placeholder="CINÉMA" />
                             <datalist id="etiquettes">
                                 @foreach (var l in new[] { "CINÉMA", "SÉRIE", "JEUNESSE", "DOCUMENTAIRE", "INFO", "MAGAZINE", "SPORT", "MUSIQUE", "DIRECT" }) { <option value="@l" /> }
                             </datalist>
                         </label>
+                        }
                     }
                     <label class="field"><span>Durée (s, vide = celle du son)</span><input type="number" min="2" max="180" step="0.5" @bind="_duration" /></label>
                     <label class="check" style="align-self:end"><input type="checkbox" @bind="_logoOnBlack" /> Logo sur fond noir</label>
                 </div>
 
-                @if (_kind != AtelierKind.Ident)
+                @if (HasLabel)
                 {
                     <div class="form-grid" style="margin-top:14px">
                         <label class="field"><span>@(_kind == AtelierKind.BandeAnnonce ? "Programme à annoncer" : "Programme lié (facultatif)")</span>
@@ -87,7 +133,7 @@
                     <button class="btn primary" disabled="@_busy" @onclick="CreateAsync">Fabriquer</button>
                     @if (_channelId is { } chId && _channels.FirstOrDefault(c => c.Id == chId) is { HasLogo: false })
                     {
-                        <span class="small" style="color:var(--warn)">Cette chaîne n'a pas encore de logo : « MA CHAÎNE » sera écrit à la place. Ajoutez-le dans <a href="/chaines/@chId">les réglages de la chaîne</a>.</span>
+                        <span class="small" style="color:var(--warn)">Cette chaîne n'a pas encore de logo : son nom sera écrit à la place. Ajoutez-le dans <a href="/chaines/@chId">les réglages de la chaîne</a>.</span>
                     }
                 </div>
             </div>
@@ -119,7 +165,7 @@
                     }
                     <div class="body">
                         <div class="title">@c.Title <span class="badge @(c.Status switch { CreationStatus.Pret => "ok", CreationStatus.Erreur => "bad", _ => "info" })">@AtelierService.KindLabel((AtelierKind)c.Kind)</span></div>
-                        <div class="small muted">@Palettes.Get(c.PaletteKey).Name · @(c.Sound?.Name ?? "sans son")@(c.Subtitle is { Length: > 0 } st ? $" · {st}" : "")</div>
+                        <div class="small muted">@Palettes.Get(c.PaletteKey).Name · @(c.Automatique ? "automatique · " : "")@(c.Sound?.Name ?? "sans son")@(c.Subtitle is { Length: > 0 } st ? $" · {st}" : "")</div>
                         @if (c.Status == CreationStatus.EnCours)
                         {
                             <div class="progress"><div style="width:@(((Workshop.LiveProgress(c.Id) ?? 0) * 100).ToString("0", CultureInfo.InvariantCulture))%"></div></div>
@@ -134,15 +180,16 @@
                                 }
                                 @if (c.Status == CreationStatus.Pret)
                                 {
-                                    <a class="btn sm" href="/conducteur">Mettre au conducteur</a>
+                                    <button class="btn sm" @onclick="() => NextAsync(c.Id)" title="Juste après le programme en cours">Passer ensuite</button>
                                 }
-                                <button class="btn sm danger" @onclick="() => Workshop.DeleteCreationAsync(c.Id)">Retirer</button>
+                                <button class="btn sm danger" @onclick="() => DeleteAsync(c.Id)">@(_deleting != c.Id ? "Supprimer" : _uses > 0 ? $"Confirmer ({_uses} passage(s) prévu(s) retiré(s))" : "Confirmer")</button>
                             </div>
                         }
                     </div>
                 </div>
             }
         </div>
+        @if (_hidden > 0) { <p class="small muted">Et @_hidden création(s) plus ancienne(s), visibles dans la médiathèque.</p> }
     </div>
 
     <div class="panel">
@@ -158,7 +205,7 @@
             <div style="border-top:1px solid var(--line);padding:10px 0;margin-top:10px" @key="s.Id">
                 <div class="row">
                     <b class="grow">@s.Name</b>
-                    @if (CanEdit) { <button class="btn sm danger" @onclick="() => Workshop.DeleteSoundAsync(s.Id)">✕</button> }
+                    @if (CanEdit && s.Fourni is null) { <button class="btn sm danger" title="Supprimer ce son" @onclick="() => Workshop.DeleteSoundAsync(s.Id)">✕</button> }
                 </div>
                 <div class="small muted">@Fmt.Duration(TimeSpan.FromSeconds(s.Duration)) · <b>@s.Bpm BPM</b> · @s.BeatCount temps · @AtelierService.EndingLabel(s)</div>
                 <audio controls preload="none" src="/atelier/sons/@s.Id" style="width:100%;margin-top:6px"></audio>
@@ -178,7 +225,15 @@
     private List<MediaAsset> _sources = new();
     private string? _message;
     private bool _ok, _busy;
-    private DateTime _lastRefresh;
+    private int _refreshing;
+    private int _hidden, _deleting, _uses;
+
+    private int? _packChannel;
+    private string _packPalette = "retro95";
+    private bool _packBlack, _packExists;
+    private Dictionary<string, int?> _packSounds = new();
+    private static readonly (string Role, string Name)[] PackSounds =
+        [("jingle", "Jingles des programmes"), (AtelierService.RoleIdent, "Identité"), (AtelierService.RolePubDebut, "Entrée de pub"), (AtelierService.RolePubFin, "Sortie de pub"), (AtelierService.RoleAttente, "Écran d'attente")];
 
     private AtelierKind _kind = AtelierKind.Jingle;
     private int? _channelId;
@@ -187,6 +242,7 @@
     private string _title = "", _subtitle = "", _label = "CINÉMA", _extracts = "";
     private double? _duration;
     private bool _logoOnBlack;
+    private bool HasLabel => _kind is AtelierKind.Jingle or AtelierKind.Generique or AtelierKind.BandeAnnonce;
     private int? _sourceId;
     private string SourceSearch { get; set; } = "";
 
@@ -195,23 +251,88 @@
         if (AuthState is not null) _user = (await AuthState).User;
         await LoadAsync();
         await LoadSourcesAsync();
-        _channelId = _channels.FirstOrDefault()?.Id;
+        _channelId = _packChannel = _channels.FirstOrDefault()?.Id;
+        SuggestSound();
         Workshop.Changed += OnChanged;
     }
 
+    /// <summary>
+    /// Rafraîchit au plus deux fois par seconde, mais toujours une dernière fois après le dernier changement :
+    /// c'est lui qui annonce que la vidéo est prête.
+    /// </summary>
     private void OnChanged()
     {
-        if ((DateTime.UtcNow - _lastRefresh).TotalMilliseconds < 700) return;
-        _lastRefresh = DateTime.UtcNow;
-        _ = InvokeAsync(async () => { await LoadAsync(); StateHasChanged(); });
+        if (Interlocked.Exchange(ref _refreshing, 1) == 1) return;
+        _ = InvokeAsync(async () =>
+        {
+            await Task.Delay(500);
+            Interlocked.Exchange(ref _refreshing, 0);
+            try { await LoadAsync(); StateHasChanged(); }
+            catch (ObjectDisposedException) { }
+        });
+    }
+
+    /// <summary>Propose le son fourni qui va avec le type, sans remplacer un son que l'on a choisi soi-même.</summary>
+    private void SuggestSound()
+    {
+        if (_soundId is not null && _sounds.FirstOrDefault(s => s.Id == _soundId) is { Fourni: null }) return;
+        var key = _kind switch
+        {
+            AtelierKind.Ident => SonsFournis.Ident, AtelierKind.BandeAnnonce => SonsFournis.BandeAnnonce,
+            AtelierKind.Pub => SonsFournis.PubDebut, AtelierKind.Attente => SonsFournis.Attente, _ => SonsFournis.Jingle,
+        };
+        _soundId = _sounds.FirstOrDefault(s => s.Fourni == key)?.Id;
+    }
+
+    private async Task LoadPackAsync()
+    {
+        if (_channels.FirstOrDefault(c => c.Id == _packChannel) is not { } channel) return;
+        (_packPalette, _packBlack) = (channel.HabillagePalette, channel.HabillageLogoNoir);
+        await using var db = await DbFactory.CreateDbContextAsync();
+        var made = await db.AtelierCreations.AsNoTracking().Where(c => c.ChannelId == channel.Id && c.Role != null).Include(c => c.Sound).ToListAsync();
+        _packExists = made.Count > 0;
+        _packSounds = made.DistinctBy(c => c.Role).ToDictionary(c => c.Role!, c => c.Sound is { Fourni: null } mine ? mine.Id : (int?)null);
+        _packSounds["jingle"] = channel.HabillageSonId;
+    }
+
+    private async Task PackAsync()
+    {
+        if (!CanEdit || _packChannel is not { } id) return;
+        _busy = true;
+        try
+        {
+            int? Sound(string role) => _packSounds.GetValueOrDefault(role);
+            await Workshop.PackAsync(new AtelierService.Pack(id, _packPalette, _packBlack, Sound(AtelierService.RoleIdent), Sound(AtelierService.RolePubDebut),
+                Sound(AtelierService.RolePubFin), Sound("jingle"), Sound(AtelierService.RoleAttente)));
+            _packExists = true;
+            (_message, _ok) = ("L'habillage est en fabrication. Chaque vidéo prend sa place dans la chaîne dès qu'elle est prête. Les jingles des programmes sont faits au fur et à mesure que la grille programme les cases.", true);
+            await LoadAsync();
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or InvalidDataException or IOException or DbUpdateException) { (_message, _ok) = (ex.Message, false); }
+        finally { _busy = false; }
+    }
+
+    private async Task NextAsync(int id)
+    {
+        try { (_message, _ok) = (await Workshop.PasserEnsuiteAsync(id, Monitor), true); }
+        catch (Exception ex) when (ex is InvalidOperationException or DbUpdateException) { (_message, _ok) = (ex.Message, false); }
+    }
+
+    private async Task DeleteAsync(int id)
+    {
+        if (_deleting != id) { _uses = await Workshop.UsesAsync(id); _deleting = id; return; }
+        _deleting = 0;
+        await Workshop.DeleteCreationAsync(id);
+        await LoadAsync();
     }
 
     private async Task LoadAsync()
     {
         await using var db = await DbFactory.CreateDbContextAsync();
         _channels = await db.Channels.AsNoTracking().OrderBy(c => c.Number).ToListAsync();
-        _sounds = await db.AtelierSounds.AsNoTracking().OrderByDescending(s => s.Id).ToListAsync();
+        _sounds = await db.AtelierSounds.AsNoTracking().OrderBy(s => s.Fourni != null).ThenByDescending(s => s.Id).ToListAsync();
         _creations = await db.AtelierCreations.AsNoTracking().Include(c => c.Sound).OrderByDescending(c => c.Id).Take(60).ToListAsync();
+        _hidden = Math.Max(0, await db.AtelierCreations.CountAsync() - _creations.Count);
     }
 
     private async Task LoadSourcesAsync()
@@ -263,13 +384,13 @@
             Kind = (int)_kind,
             Title = title.Length == 0 ? _channels.FirstOrDefault(c => c.Id == _channelId)?.Name ?? "Identité" : title,
             Subtitle = _kind == AtelierKind.Ident ? null : _subtitle.Trim(),
-            Label = _kind == AtelierKind.Ident ? null : _label.Trim(),
+            Label = HasLabel ? _label.Trim() : null,
             PaletteKey = _palette,
             SoundId = _soundId,
             ChannelId = _channelId,
             LogoOnBlack = _logoOnBlack,
             DurationSeconds = _duration,
-            SourceAssetId = _kind != AtelierKind.Ident ? _sourceId : null,
+            SourceAssetId = HasLabel ? _sourceId : null,
             ExtractStarts = _kind == AtelierKind.BandeAnnonce ? _extracts : null,
         });
         (_message, _ok) = ("C'est parti : la création apparaît ci-dessous et rejoint la médiathèque dès qu'elle est prête.", true);

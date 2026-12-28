@@ -1,4 +1,3 @@
-using System.Buffers;
 using System.Diagnostics;
 using System.Globalization;
 using System.Net;
@@ -7,11 +6,6 @@ using System.Threading.Channels;
 using NAR.Core.Media;
 
 namespace NAR.Engine.Playout;
-
-internal static class FramePool
-{
-    public static readonly ArrayPool<byte> Shared = ArrayPool<byte>.Create(maxArrayLength: 64 * 1024 * 1024, maxArraysPerBucket: 64);
-}
 
 /// <summary>
 /// Une source fichier : un FFmpeg qui décode et normalise le média au format de la chaîne
@@ -67,6 +61,9 @@ public sealed class SourceDecoder : IAsyncDisposable
     public long Delivered => Interlocked.Read(ref _delivered);
     public int Buffered => _video.Reader.Count;
     public string? Failure => _failure;
+
+    /// <summary>FFmpeg s'est arrêté sur une erreur après avoir donné des images (tué, mémoire pleine…) : à reprendre au même endroit.</summary>
+    public bool Crashed { get; private set; }
 
     /// <summary>Vrai quand la source n'a plus rien à donner (fin, point de sortie atteint, ou échec).</summary>
     public bool IsFinished => _failure is not null || _video.Reader.Completion.IsCompleted;
@@ -172,6 +169,12 @@ public sealed class SourceDecoder : IAsyncDisposable
                 }
                 await _video.Writer.WriteAsync(buffer, _cts.Token);
                 read++;
+            }
+
+            if (read > 0 && read < _maxFrames && !_cts.IsCancellationRequested)
+            {
+                await _process.WaitForExitAsync(_cts.Token).WaitAsync(TimeSpan.FromSeconds(2));
+                Crashed = _process.HasExited && _process.ExitCode != 0;
             }
 
             if (read == 0 && !_cts.IsCancellationRequested)

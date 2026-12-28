@@ -238,6 +238,16 @@ else
         if (p.Encoder != "libx264") (_channel.VideoEncoder, _channel.EncoderPreset) = (p.Encoder, "p4");
     }
 
+    private static readonly string[] Fields =
+    [
+        nameof(Channel.Name), nameof(Channel.Number), nameof(Channel.Enabled), nameof(Channel.Width), nameof(Channel.Height), nameof(Channel.FrameRate),
+        nameof(Channel.VideoEncoder), nameof(Channel.EncoderPreset), nameof(Channel.VideoBitrateKbps), nameof(Channel.AudioBitrateKbps),
+        nameof(Channel.SegmentSeconds), nameof(Channel.EnginePort), nameof(Channel.PreloadSeconds), nameof(Channel.Loop), nameof(Channel.FillerAssetId),
+        nameof(Channel.QualiteAdaptative), nameof(Channel.OverlayLogo), nameof(Channel.OverlayCorner), nameof(Channel.OverlayLogoSize),
+        nameof(Channel.OverlayLogoOpacity), nameof(Channel.OverlayClock), nameof(Channel.OverlayUpNext), nameof(Channel.OverlayUpNextBefore),
+        nameof(Channel.OverlayRating), nameof(Channel.OverlayRatingAlways),
+    ];
+
     private async Task SaveAsync()
     {
         _error = null;
@@ -252,7 +262,17 @@ else
 
         await using var db = await DbFactory.CreateDbContextAsync();
         if (_isNew) db.Channels.Add(_channel);
-        else db.Channels.Update(_channel);
+        else
+        {
+            // Seulement ce que cette page montre : la grille, les coupures pub, le direct et l'habillage
+            // automatique ont pu changer ailleurs depuis son ouverture.
+            if (await db.Channels.FindAsync(_channel.Id) is not { } current) { _error = "Cette chaîne n'existe plus."; return; }
+            foreach (var name in Fields)
+            {
+                var property = typeof(Channel).GetProperty(name)!;
+                property.SetValue(current, property.GetValue(_channel));
+            }
+        }
         await db.SaveChangesAsync();
         Supervisor.Wake();
         if (_isNew) Nav.NavigateTo($"/chaines/{_channel.Id}");

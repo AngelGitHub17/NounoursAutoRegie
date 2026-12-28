@@ -31,7 +31,7 @@ public sealed record Expansion(int TypeId, string TypeName, List<PlannedItem> It
 /// en éléments concrets au moment de l'insertion. Le conducteur reste une liste de médias ordinaire :
 /// le moteur, l'EPG et le journal n'ont rien de spécial à savoir.
 /// </summary>
-public sealed partial class ProgrammeTypes(IDbContextFactory<NarDbContext> dbFactory)
+public sealed partial class ProgrammeTypes(IDbContextFactory<NarDbContext> dbFactory, Atelier.AtelierService atelier)
 {
     private static readonly AssetKind[] ProgrammeKinds = [AssetKind.Programme, AssetKind.Film, AssetKind.Episode];
 
@@ -203,7 +203,10 @@ public sealed partial class ProgrammeTypes(IDbContextFactory<NarDbContext> dbFac
             var what = AtelierLabel(b.AtelierKind);
             var label = string.IsNullOrWhiteSpace(b.Label) ? what : b.Label!;
             if (programmeAsset is null) { warnings.Add($"« {label} » : pas de programme dans ce modèle pour trouver son habillage."); continue; }
-            var creation = await FindCreationAsync(db, programmeAsset, b.AtelierKind ?? 0, ct);
+            // Dans la grille, un jingle qui manque est fabriqué (si la chaîne fait son habillage) ; un simple aperçu ne fabrique rien.
+            var creation = hasardSiPasDeChoix && start is { } at && (b.AtelierKind ?? 0) == 0
+                ? await atelier.JinglePourAsync(db, channel, programmeAsset, at, ct)
+                : await FindCreationAsync(db, programmeAsset, b.AtelierKind ?? 0, ct, channelId);
             if (creation is null)
                 warnings.Add($"Pas de {what.ToLowerInvariant()} Rétro 95 pour « {programmeAsset.SeriesName ?? programmeAsset.Title} » : fabrique-le dans l'atelier (titre du programme, ou programme lié), il sera repris automatiquement.");
             else
@@ -262,12 +265,15 @@ public sealed partial class ProgrammeTypes(IDbContextFactory<NarDbContext> dbFac
         .OrderBy(a => a.SeasonNumber ?? int.MaxValue).ThenBy(a => a.EpisodeNumber ?? int.MaxValue).ThenBy(a => a.Title, StringComparer.OrdinalIgnoreCase)
         .ToList();
 
-    public static async Task<MediaAsset?> FindCreationAsync(NarDbContext db, MediaAsset programme, int atelierKind, CancellationToken ct)
+    public static async Task<MediaAsset?> FindCreationAsync(NarDbContext db, MediaAsset programme, int atelierKind, CancellationToken ct,
+        int? channelId = null, bool withPending = false)
     {
         var creations = (await db.AtelierCreations.AsNoTracking()
-                .Where(c => c.Kind == atelierKind && c.Status == CreationStatus.Pret && c.AssetId != null)
+                .Where(c => c.Kind == atelierKind && c.AssetId != null && (c.Status == CreationStatus.Pret || withPending && c.Status != CreationStatus.Erreur))
                 .ToListAsync(ct))
-            .OrderByDescending(c => c.FinishedAt ?? c.CreatedAt)
+            // Jamais le jingle d'une autre chaîne : il porte son logo. Ceux faits à la main passent avant les automatiques.
+            .Where(c => channelId is null || c.ChannelId is null || c.ChannelId == channelId)
+            .OrderBy(c => c.Automatique).ThenByDescending(c => c.FinishedAt ?? c.CreatedAt)
             .ToList();
         var names = new[] { programme.Title, programme.SeriesName, StripYear(programme.Title) }
             .Where(n => !string.IsNullOrWhiteSpace(n)).Select(n => Normalize(n!)).Where(n => n.Length > 0).ToHashSet();
@@ -278,7 +284,7 @@ public sealed partial class ProgrammeTypes(IDbContextFactory<NarDbContext> dbFac
             var title = Normalize(c.Title);
             var sameName = title.Length > 0 && (names.Contains(title) || names.Any(n => title.Length >= 4 && n.StartsWith(title, StringComparison.Ordinal)));
             if (!linked && !sameName) continue;
-            var asset = await db.MediaAssets.AsNoTracking().FirstOrDefaultAsync(a => a.Id == c.AssetId && a.Status == AssetStatus.Pret, ct);
+            var asset = await db.MediaAssets.AsNoTracking().FirstOrDefaultAsync(a => a.Id == c.AssetId && (a.Status == AssetStatus.Pret || withPending && a.Status != AssetStatus.Erreur), ct);
             if (asset is not null) return asset;
         }
         return null;
@@ -289,13 +295,10 @@ public sealed partial class ProgrammeTypes(IDbContextFactory<NarDbContext> dbFac
     /// <summary>« Le Grand Film ! » et « LE GRAND FILM » se ressemblent : minuscules, sans accents ni ponctuation.</summary>
     public static string Normalize(string text)
     {
-        var decomposed = text.Normalize(NormalizationForm.FormD);
-        var sb = new StringBuilder(decomposed.Length);
-        foreach (var ch in decomposed)
-        {
-            if (CharUnicodeInfo.GetUnicodeCategory(ch) == UnicodeCategory.NonSpacingMark) continue;
+        var plain = NAR.Core.Text.Accents.Strip(text);
+        var sb = new StringBuilder(plain.Length);
+        foreach (var ch in plain)
             if (char.IsLetterOrDigit(ch)) sb.Append(char.ToLowerInvariant(ch));
-        }
         return sb.ToString();
     }
 

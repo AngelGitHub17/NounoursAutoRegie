@@ -63,6 +63,8 @@ public sealed class PlayoutEngine(
         var rate = format.Rate;
         var fps = rate.NominalFps;
         var asRun = new AsRunLog(config.Resolve(config.AsRunDirectory), config.Name, _logger);
+        // Images décodées d'avance : 2 s (1 s en 4K, pour la mémoire). Absorbe un à-coup du disque, du réseau ou du processeur.
+        var sourceBuffer = Math.Min(fps * 2, Math.Max(fps, 160 * 1024 * 1024 / format.VideoFrameBytes));
         var preloadFrames = rate.FramesFloor(TimeSpan.FromSeconds(config.PreloadSeconds));
 
         _logger.LogInformation("Chaîne {Name} : format {Format}, configuration {Source}", config.Name, format, configSource.Description);
@@ -153,7 +155,7 @@ public sealed class PlayoutEngine(
             var probeResult = plan.Probes.TryGetValue(item.Id, out var p) ? p : ProbeResult.Failed("Média non analysé");
             var decoder = new SourceDecoder(item.Title, item.Path, item.InFrames + offset,
                 item.DurationFrames - offset, loop: false, item.GainDb, probeResult, format,
-                config.FfmpegPath, loggerFactory.CreateLogger<SourceDecoder>(), bufferFrames: fps);
+                config.FfmpegPath, loggerFactory.CreateLogger<SourceDecoder>(), bufferFrames: sourceBuffer);
             decoder.Start();
             return decoder;
         }
@@ -264,7 +266,7 @@ public sealed class PlayoutEngine(
                 if (Interlocked.Exchange(ref _pendingPlan, null) is { } newPlan)
                     ApplyPlan(newPlan);
 
-                // --- Source réseau en échec : nouvel essai au même endroit --------------------
+                // --- Source en échec : nouvel essai au même endroit --------------------
                 // Jellyfin ou un partage Windows peuvent mettre du temps à répondre ou décrocher un
                 // instant : plutôt que de sauter tout un film, on le relance au même endroit (deux fois,
                 // après 2 puis 4 s, image figée en attendant).
@@ -272,24 +274,25 @@ public sealed class PlayoutEngine(
                 // Une source réseau qui s'arrête bien avant sa fin prévue a été coupée en route (le lecteur
                 // y voit une simple fin de fichier) : on la traite comme une panne.
                 var cutShort = current is { IsFinished: true, Failure: null, Buffered: 0 } && currentItem is not null
-                               && IsRemote(currentItem.Path) && currentOffset + currentShown < currentItem.DurationFrames - fps * 3;
+                               && (IsRemote(currentItem.Path) || current.Crashed) && currentOffset + currentShown < currentItem.DurationFrames - fps * 3;
                 if (cutShort && failureSeenFrame < 0)
                     _logger.LogWarning("{Tc} « {Title} » s'est arrêté à +{Pos} au lieu de {Dur} : flux interrompu", rate.ToTimecode(frame),
                         currentItem!.Title, rate.ToTimecode(currentOffset + currentShown), rate.ToTimecode(currentItem.DurationFrames));
-                if ((current is { Failure: not null } || cutShort) && currentItem is not null && currentRetries < 2 && IsRemote(currentItem.Path))
+                if ((current is { Failure: not null } || cutShort) && currentItem is not null && currentRetries < 2 && (IsRemote(currentItem.Path) || cutShort))
                 {
                     var position = currentOffset + currentShown;
                     if (position < currentItem.DurationFrames - fps * 5)
                     {
                         if (failureSeenFrame < 0) failureSeenFrame = frame;
-                        if (frame - failureSeenFrame < fps * 2L * (currentRetries + 1))
+                        // Fichier local : rien à attendre, on reprend tout de suite.
+                        if (IsRemote(currentItem.Path) && frame - failureSeenFrame < fps * 2L * (currentRetries + 1))
                         {
                             retryPending = true;
                         }
                         else
                         {
                             currentRetries++;
-                            var why = current!.Failure ?? "flux interrompu";
+                            var why = current!.Failure ?? (current.Crashed ? "décodeur arrêté" : "flux interrompu");
                             _logger.LogWarning("{Tc} Nouvel essai de « {Title} » ({N}/2) à +{Pos} après : {Why}", rate.ToTimecode(frame),
                                 currentItem.Title, currentRetries, rate.ToTimecode(position), why);
                             asRun.Write("retry", frame, rate.ToTimecode(frame), currentItem.Id, currentItem.Title, detail: why);
